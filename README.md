@@ -275,8 +275,10 @@ openhop — независимый неофициальный проект. Он
 
 **openhop** — оригинальный проект: [openhop.cfd](https://openhop.cfd/), создан на основе
 [Opencode Unlimited](https://github.com/ShadowySphinX/Opencode-Unlimited-Limit-Bypass-) от **Avatar (ShadowySphinX)**.
-Русская локализация и установщик — неофициальная сборка, контакты: Telegram
-**[@hoodtrapstar111](https://t.me/hoodtrapstar111)**.
+
+Русская локализация, установщик, скриншоты и оформление репозитория — неофициальная сборка: **Forastol**
+(Telegram [@hoodtrapstar111](https://t.me/hoodtrapstar111)) при участии **DeepSeek V4.1 Flash** — ИИ-ассистента в
+[OpenCode](https://opencode.ai/).
 
 ## Лицензия
 
