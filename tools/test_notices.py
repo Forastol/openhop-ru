@@ -179,5 +179,42 @@ check("notice Telegram links and mentions are cut, normal notices stay",
       byid["n_2"]["link"] == "" and byid["n_3"]["body"] == "Normal text." and
       byid["n_3"]["link"] == "https://openhop.cfd/news", str(byid))
 
+# ---------------------------------------------------------------- Russian maintenance texts
+def serve_maint(m):
+    notices.CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    notices.CACHE_FILE.write_text(json.dumps({"fetched": int(time.time()), "data": S({"maintenance": m})}), encoding="utf-8")
+
+
+serve_maint({
+    "mode": "notice",
+    "title": "Maintenance: we're facing attacks every day",
+    "message": "We're working on it, so openhop may be slow or fail now and then.",
+    "title_es": "Mantenimiento: estamos sufriendo ataques a diario",
+    "message_es": "Estamos trabajando en ello, asi que openhop puede ir lento o fallar a ratos.",
+})
+with patch.object(notices, "ui_language", return_value="ru"):
+    cur_ru = notices.current("4.1.4")
+check("Russian build: known maintenance text is shown in Russian",
+      cur_ru["maintenance"]["title"] == "Технические работы: нас ежедневно атакуют" and
+      cur_ru["maintenance"]["message"].startswith("Мы работаем над этим") and cur_ru["lang"] == "ru",
+      repr(cur_ru["maintenance"]))
+with patch.object(notices, "ui_language", return_value="es"):
+    cur_es = notices.current("4.1.4")
+check("Spanish maintenance still uses the Spanish fields",
+      cur_es["maintenance"]["title"] == "Mantenimiento: estamos sufriendo ataques a diario" and cur_es["lang"] == "es")
+serve_maint({"mode": "notice", "title": "Server title", "message": "Server message",
+             "title_ru": "Заголовок сервера", "message_ru": "Сообщение сервера"})
+with patch.object(notices, "ui_language", return_value="ru"):
+    cur_fields = notices.current("4.1.4")
+check("explicit Russian fields from the server win over the dictionary",
+      cur_fields["maintenance"]["title"] == "Заголовок сервера" and
+      cur_fields["maintenance"]["message"] == "Сообщение сервера")
+serve_maint({"mode": "notice", "title": "Unknown title", "message": "Unknown message"})
+with patch.object(notices, "ui_language", return_value="ru"):
+    cur_unknown = notices.current("4.1.4")
+check("unknown maintenance text is left untouched",
+      cur_unknown["maintenance"]["title"] == "Unknown title" and
+      cur_unknown["maintenance"]["message"] == "Unknown message")
+
 print(f"{sum(res)}/{len(res)} passed")
 sys.exit(0 if all(res) else 1)

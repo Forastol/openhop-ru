@@ -299,18 +299,21 @@
   .top-spacer { flex: 1; align-self: stretch; }
   .top-right { display: flex; align-items: center; gap: 8px; min-width: 0; }
 
-  /* Master on/off: a power segment at the left end of the status pill (one piece, takes the pill's colour) */
-  .master-switch { display: inline-flex; align-items: center; justify-content: center; align-self: stretch;
-    width: 30px; margin: 0 2px 0 -10px; padding: 0; border: 0; border-right: 1px solid currentColor;
+  /* Master on/off: a power segment at the left end of the status pill (one piece, takes the pill's colour).
+     The ON/OFF label is visible next to the power icon, so the segment grows with the text instead of clipping it. */
+  .master-switch { display: inline-flex; align-items: center; justify-content: center; gap: 4px; align-self: stretch;
+    width: auto; min-width: 30px; margin: 0 2px 0 -10px; padding: 0 8px 0 9px; border: 0; border-right: 1px solid currentColor;
     border-radius: var(--r-sm) 0 0 var(--r-sm); background: transparent; color: inherit; cursor: pointer;
+    flex: 0 0 auto; white-space: nowrap;
     opacity: 0.95; transition: background var(--t-panel) var(--ease-in-out), color var(--t-panel) var(--ease-in-out); }
-  .master-switch::before { width: 14px; height: 14px; }
+  .master-switch::before { width: 14px; height: 14px; flex: 0 0 auto; }
   .master-switch:hover:not(:disabled) { background: rgba(236, 233, 222, 0.08); color: var(--paper); }
   .master-switch:focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; }
   .master-switch.off { color: inherit; }
   .master-switch.off:hover:not(:disabled) { color: var(--amber); }
   .master-switch:disabled { opacity: 0.5; cursor: progress; }
-  .master-switch .ms-lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .master-switch .ms-lbl { position: static; width: auto; height: auto; overflow: visible; clip: auto; white-space: nowrap;
+    line-height: 1; font-family: inherit; font-size: inherit; font-weight: inherit; letter-spacing: inherit; }
   .status-pill:has(.master-switch) .master-switch { border-right-color: color-mix(in srgb, currentColor 35%, transparent); }
   .status-pill:has(.master-switch.off) { border-style: dashed; }
 
@@ -331,7 +334,7 @@
     color: var(--muted);
     white-space: nowrap;
     min-width: 0;
-    max-width: 340px;
+    max-width: 480px;
     transition: color var(--t-panel) var(--ease-in-out), border-color var(--t-panel) var(--ease-in-out);
   }
   #overallText { overflow: hidden; text-overflow: ellipsis; }
@@ -7236,7 +7239,7 @@
       $("maintTitle").textContent = m.title || nl("title");
       $("maintMsg").textContent = m.message || nl("msg");
       $("maintUntil").textContent = m.until
-        ? nl("until").replace("{t}", new Date(m.until * 1000).toLocaleString(LANG === "es" ? "es-ES" : "en", { weekday: "short", hour: "2-digit", minute: "2-digit" }))
+        ? nl("until").replace("{t}", new Date(m.until * 1000).toLocaleString(LANG === "es" ? "es-ES" : LANG === "ru" ? "ru-RU" : "en", { weekday: "short", hour: "2-digit", minute: "2-digit" }))
         : "";
       const lb = $("maintLink");
       lb.hidden = !m.link;

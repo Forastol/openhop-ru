@@ -86,6 +86,18 @@ _TG_LINK_RE = re.compile(r"(?:https?://)?(?:www\.)?(?:t\.me|telegram\.me|telegra
 _TG_WORD_RE = re.compile(r"\b(?:telegram|telegrama|телеграм\w*)\b", re.I)
 _TG_HOSTS = ("t.me", "www.t.me", "telegram.me", "www.telegram.me", "telegram.dog", "www.telegram.dog")
 
+# Russian build: the upstream server sends its maintenance/notice texts only in English (plus Spanish fields).
+# These well-known texts are shown in Russian; anything unknown is left exactly as sent.
+_RU_TEXTS = {
+    "Maintenance: we're facing attacks every day": "Технические работы: нас ежедневно атакуют",
+    "We're working on it, so openhop may be slow or fail now and then.":
+        "Мы работаем над этим, поэтому openhop может работать медленно или периодически давать сбои.",
+    "openhop is under maintenance": "openhop на техническом обслуживании",
+    "openhop is paused for a moment. OpenCode still connects, without new IPs.":
+        "openhop ненадолго приостановлен. OpenCode продолжает работать, но без новых IP.",
+    "More info": "Подробнее",
+}
+
 
 def _is_tg_link(url: str) -> bool:
     try:
@@ -138,6 +150,7 @@ def sanitize(raw) -> dict:
             "mode": mode,
             "title": _text(_no_tg(m.get("title")), 120), "message": _text(_no_tg(m.get("message")), 600),
             "title_es": _text(_no_tg(m.get("title_es")), 120), "message_es": _text(_no_tg(m.get("message_es")), 600),
+            "title_ru": _text(_no_tg(m.get("title_ru")), 120), "message_ru": _text(_no_tg(m.get("message_ru")), 600),
             "until": _num(m.get("until")), "link": _clean_link(m.get("link")),
             "min_version": _ver(m.get("min_version")), "max_version": _ver(m.get("max_version")),
         }
@@ -155,8 +168,10 @@ def sanitize(raw) -> dict:
                 "style": n.get("style") if n.get("style") in STYLES else "info",
                 "title": _text(_no_tg(n.get("title")), 120), "body": _text(_no_tg(n.get("body")), 600),
                 "title_es": _text(_no_tg(n.get("title_es")), 120), "body_es": _text(_no_tg(n.get("body_es")), 600),
+                "title_ru": _text(_no_tg(n.get("title_ru")), 120), "body_ru": _text(_no_tg(n.get("body_ru")), 600),
                 "link": _clean_link(n.get("link")),
                 "link_label": _text(n.get("link_label"), 40), "link_label_es": _text(n.get("link_label_es"), 40),
+                "link_label_ru": _text(n.get("link_label_ru"), 40),
                 "show": n.get("show") if n.get("show") in SHOWS else "banner",
                 "dismissible": n.get("dismissible") is not False,
                 "start": _num(n.get("start")), "end": _num(n.get("end")),
@@ -189,18 +204,34 @@ def spanish() -> bool:
             return False
 
 
-def _localize(item: dict, keys: tuple[str, ...], es: bool) -> dict:
+def ui_language() -> str:
+    """The app language for server texts. The Russian build defaults to Russian."""
+    try:
+        from ouc_common import ui_lang
+        lang = ui_lang()
+        return lang if lang in ("ru", "en", "es") else "ru"
+    except Exception:
+        return "es" if spanish() else "en"
+
+
+def _localize(item: dict, keys: tuple[str, ...], lang: str) -> dict:
     out = dict(item)
     for k in keys:
-        if es and item.get(f"{k}_es"):
+        value = item.get(k, "")
+        if lang == "es" and item.get(f"{k}_es"):
             out[k] = item[f"{k}_es"]
+        elif lang == "ru":
+            ru = item.get(f"{k}_ru") or _RU_TEXTS.get(value)
+            if ru:
+                out[k] = ru
         out.pop(f"{k}_es", None)
+        out.pop(f"{k}_ru", None)
     return out
 
 
-def _shown(n: dict, es: bool) -> dict:
+def _shown(n: dict, lang: str) -> dict:
     """A notice in the app's language."""
-    return _localize(n, ("title", "body", "link_label"), es)
+    return _localize(n, ("title", "body", "link_label"), lang)
 
 
 # ---------------------------------------------------------------- storage
@@ -314,14 +345,14 @@ def _maint_key(m: dict) -> str:
 def current(version: str = VERSION) -> dict:
     """What the window should show right now (already localized, filtered and with dismissals applied)."""
     data = _cached()
-    es = spanish()
+    lang = ui_language()
     state = _read_json(STATE_FILE)
     dismissed = set(state.get("dismissed") or [])
 
     m = data["maintenance"]
     if m["mode"] != "off" and (not _for_version(m, version) or SKIP_FILE.is_file()):
         m = {"mode": "off"}
-    m = _localize(m, ("title", "message"), es)
+    m = _localize(m, ("title", "message"), lang)
     m["overridden"] = m["mode"] == "block_soft" and state.get("override") == _maint_key(data["maintenance"])
 
     notices = []
@@ -331,8 +362,8 @@ def current(version: str = VERSION) -> dict:
             continue
         if n["dismissible"] and n["id"] in dismissed:
             continue
-        notices.append(_shown(n, es))
-    return {"maintenance": m, "notices": notices, "lang": "es" if es else "en"}
+        notices.append(_shown(n, lang))
+    return {"maintenance": m, "notices": notices, "lang": lang}
 
 
 def blocked(version: str = VERSION) -> bool:
