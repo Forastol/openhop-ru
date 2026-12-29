@@ -1699,6 +1699,10 @@
         background: linear-gradient(180deg, #2a2c31 0%, #232529 100%); position: relative; overflow: hidden; }
   .nb.success { --nb: var(--ok); } .nb.warning { --nb: var(--warn); } .nb.danger { --nb: var(--bad); }
   .nb.plain { --nb: var(--line-hard); }
+  .nb.tg { --nb: #2aabee; }
+  .nb.tg .nb-title { display: flex; align-items: center; }
+  .tg-badge { display: inline-grid; place-items: center; width: 22px; height: 22px; margin-right: 8px; flex: none;
+              border-radius: 50%; background: #2aabee; color: #fff; font-size: 11px; font-weight: 700; line-height: 1; }
   .nb.stripes { border-left: 0; padding-left: 26px; }
   .nb.stripes::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 12px;
         background: repeating-linear-gradient(-45deg, #f2b318 0 8px, #1f2125 8px 16px);
@@ -3379,6 +3383,9 @@
       "nt.ok": "OK",
       "nt.never": "Don't show again",
       "nt.visit": "Visit",
+      "tg.title": "openhop Russian build — Telegram",
+      "tg.body": "News, updates and support: @hoodtrapstar111",
+      "tg.link": "Subscribe",
       "nt.hide": "Hide",
       "nt.hideToday": "Hide for today",
       "nt.close": "Close",
@@ -4115,6 +4122,9 @@
       "nt.ok": "Vale",
       "nt.never": "No volver a mostrar",
       "nt.visit": "Ver",
+      "tg.title": "Versión rusa de openhop en Telegram",
+      "tg.body": "Noticias, actualizaciones y soporte: @hoodtrapstar111",
+      "tg.link": "Suscribirse",
       "nt.hide": "Ocultar",
       "nt.hideToday": "Ocultar por hoy",
       "nt.close": "Cerrar",
@@ -4854,6 +4864,9 @@
       "nt.ok": "ОК",
       "nt.never": "Больше не показывать",
       "nt.visit": "Перейти",
+      "tg.title": "Русская сборка openhop в Telegram",
+      "tg.body": "Новости, обновления и поддержка — @hoodtrapstar111",
+      "tg.link": "Подписаться",
       "nt.hide": "Скрыть",
       "nt.hideToday": "Скрыть до завтра",
       "nt.close": "Закрыть",
@@ -7247,6 +7260,9 @@
       banners.push({ id: "", style: "stripes", title: m.title || nl("title"), body: m.message || "", link: m.link, link_label: nl("more"), dismissible: false });
     }
     (d.notices || []).forEach((n) => { if (n.show === "banner" || n.show === "both") banners.push(n); });
+    // Russian build: a permanent Telegram banner replaces the removed openhop.cfd ads (banner only, never a popup).
+    banners.push({ id: "tg-banner", style: "tg", badge: "TG", title: t("tg.title"), body: t("tg.body"),
+                   link: "https://t.me/hoodtrapstar111", link_label: t("tg.link"), dismissible: false, primary: true });
     const key = JSON.stringify(banners);
     if (list.dataset.key !== key) {
       list.dataset.key = key;
@@ -7254,10 +7270,15 @@
       banners.forEach((n) => {
         const row = el("div", "nb " + (n.style || "info"));
         const text = el("div", "nb-text");
-        if (n.title) text.append(el("div", "nb-title", n.title));
+        if (n.title) {
+          const title = el("div", "nb-title");
+          if (n.badge) title.append(el("span", "tg-badge", n.badge));
+          title.append(document.createTextNode(n.title));
+          text.append(title);
+        }
         if (n.body) text.append(el("div", "nb-body", n.body));
         row.append(text);
-        if (n.link) row.append(linkBtn("btn btn-sm", n.link_label || nl("more"), n.link));
+        if (n.link) row.append(linkBtn(n.primary ? "btn btn-sm btn-primary" : "btn btn-sm", n.link_label || nl("more"), n.link));
         if (n.dismissible && n.id) {
           const x = el("button", "nb-x", "×");
           x.title = nl("hide");
