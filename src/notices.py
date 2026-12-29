@@ -80,6 +80,37 @@ def _link(value) -> str:
     return v
 
 
+# Russian build: the upstream team's own Telegram channel (t.me/openhop and the like) is cut out of everything the
+# server sends: sentences that mention Telegram are dropped and Telegram links are ignored.
+_TG_LINK_RE = re.compile(r"(?:https?://)?(?:www\.)?(?:t\.me|telegram\.me|telegram\.dog)/[^\s()<>\"']*", re.I)
+_TG_WORD_RE = re.compile(r"\b(?:telegram|telegrama|телеграм\w*)\b", re.I)
+_TG_HOSTS = ("t.me", "www.t.me", "telegram.me", "www.telegram.me", "telegram.dog", "www.telegram.dog")
+
+
+def _is_tg_link(url: str) -> bool:
+    try:
+        return (urlsplit(url).hostname or "").lower() in _TG_HOSTS
+    except ValueError:
+        return False
+
+
+def _clean_link(value) -> str:
+    v = _link(value)
+    return "" if _is_tg_link(v) else v
+
+
+def _no_tg(text: str) -> str:
+    """Drop sentences that promote a Telegram channel. Non-strings and empty text give ""."""
+    if not isinstance(text, str) or not text:
+        return ""
+    kept = []
+    for part in re.split(r"(?<=[.!?…])\s+|\n+", text):
+        part = part.strip()
+        if part and not _TG_LINK_RE.search(part) and not _TG_WORD_RE.search(part):
+            kept.append(part)
+    return " ".join(kept)
+
+
 def _num(value) -> int:
     try:
         n = int(value)
@@ -105,9 +136,9 @@ def sanitize(raw) -> dict:
         mode = m.get("mode") if m.get("mode") in MODES else "off"
         out["maintenance"] = {
             "mode": mode,
-            "title": _text(m.get("title"), 120), "message": _text(m.get("message"), 600),
-            "title_es": _text(m.get("title_es"), 120), "message_es": _text(m.get("message_es"), 600),
-            "until": _num(m.get("until")), "link": _link(m.get("link")),
+            "title": _text(_no_tg(m.get("title")), 120), "message": _text(_no_tg(m.get("message")), 600),
+            "title_es": _text(_no_tg(m.get("title_es")), 120), "message_es": _text(_no_tg(m.get("message_es")), 600),
+            "until": _num(m.get("until")), "link": _clean_link(m.get("link")),
             "min_version": _ver(m.get("min_version")), "max_version": _ver(m.get("max_version")),
         }
     items = raw.get("notices")
@@ -122,9 +153,9 @@ def sanitize(raw) -> dict:
                 "kind": "notice",
                 "id": n["id"],
                 "style": n.get("style") if n.get("style") in STYLES else "info",
-                "title": _text(n.get("title"), 120), "body": _text(n.get("body"), 600),
-                "title_es": _text(n.get("title_es"), 120), "body_es": _text(n.get("body_es"), 600),
-                "link": _link(n.get("link")),
+                "title": _text(_no_tg(n.get("title")), 120), "body": _text(_no_tg(n.get("body")), 600),
+                "title_es": _text(_no_tg(n.get("title_es")), 120), "body_es": _text(_no_tg(n.get("body_es")), 600),
+                "link": _clean_link(n.get("link")),
                 "link_label": _text(n.get("link_label"), 40), "link_label_es": _text(n.get("link_label_es"), 40),
                 "show": n.get("show") if n.get("show") in SHOWS else "banner",
                 "dismissible": n.get("dismissible") is not False,

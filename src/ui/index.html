@@ -1700,9 +1700,6 @@
   .nb.success { --nb: var(--ok); } .nb.warning { --nb: var(--warn); } .nb.danger { --nb: var(--bad); }
   .nb.plain { --nb: var(--line-hard); }
   .nb.tg { --nb: #2aabee; }
-  .nb.tg .nb-title { display: flex; align-items: center; }
-  .tg-badge { display: inline-grid; place-items: center; width: 22px; height: 22px; margin-right: 8px; flex: none;
-              border-radius: 50%; background: #2aabee; color: #fff; font-size: 11px; font-weight: 700; line-height: 1; }
   .nb.stripes { border-left: 0; padding-left: 26px; }
   .nb.stripes::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 12px;
         background: repeating-linear-gradient(-45deg, #f2b318 0 8px, #1f2125 8px 16px);
@@ -2623,7 +2620,7 @@
       <span id="inspTitle" class="insp-title" data-i18n="insp.title">Hover anything to see what it does</span>
       <span id="inspBody" class="insp-body"></span>
     </div>
-    <div class="insp-credit"><a href="#" class="credit-link" data-url="https://openhop.cfd" data-i18n-title="credit.byTitle">openhop.cfd</a> <span data-i18n="credit.based">· based on the original by</span> <a href="#" class="credit-link" data-url="https://github.com/ShadowySphinX/Opencode-Unlimited-Limit-Bypass-" data-i18n-title="credit.basedTitle">Avatar (ShadowySphinX)</a></div>
+    <div class="insp-credit"><a href="#" class="credit-link" data-url="https://openhop.cfd" data-i18n-title="credit.byTitle">openhop.cfd</a> <span data-i18n="credit.based">· based on the original by</span> <a href="#" class="credit-link" data-url="https://github.com/ShadowySphinX/Opencode-Unlimited-Limit-Bypass-" data-i18n-title="credit.basedTitle">Avatar (ShadowySphinX)</a> <span>·</span> <a href="#" class="credit-link" data-url="https://t.me/hoodtrapstar111" data-i18n-title="credit.tgTitle">Telegram: @hoodtrapstar111</a></div>
   </footer>
 
   <div id="floatTip" class="float-tip" role="tooltip">
@@ -3364,6 +3361,7 @@
       "credit.based": "· based on the original by",
       "credit.byTitle": "openhop's website",
       "credit.basedTitle": "Avatar's original project on GitHub",
+      "credit.tgTitle": "Russian build Telegram channel",
 
       "err.generic": "Something went wrong. Press refresh and try again.",
       "err.prefix": "Something went wrong: {msg}",
@@ -4104,6 +4102,7 @@
       "credit.based": "· basado en el original de",
       "credit.byTitle": "Web de openhop",
       "credit.basedTitle": "Proyecto original de Avatar en GitHub",
+      "credit.tgTitle": "Canal de Telegram de la versión rusa",
 
       "err.generic": "Algo ha fallado. Pulsa recargar y vuelve a intentarlo.",
       "err.prefix": "Algo ha fallado: {msg}",
@@ -4845,6 +4844,7 @@
       "credit.based": "· на основе оригинала от",
       "credit.byTitle": "Сайт openhop",
       "credit.basedTitle": "Оригинальный проект Avatar на GitHub",
+      "credit.tgTitle": "Telegram-канал русской сборки",
       "err.generic": "Что-то пошло не так. Нажмите «Обновить» и попробуйте ещё раз.",
       "err.prefix": "Что-то пошло не так: {msg}",
       "ago.now": "только что",
@@ -7261,7 +7261,7 @@
     }
     (d.notices || []).forEach((n) => { if (n.show === "banner" || n.show === "both") banners.push(n); });
     // Russian build: a permanent Telegram banner replaces the removed openhop.cfd ads (banner only, never a popup).
-    banners.push({ id: "tg-banner", style: "tg", badge: "TG", title: t("tg.title"), body: t("tg.body"),
+    banners.push({ id: "tg-banner", style: "tg", title: t("tg.title"), body: t("tg.body"),
                    link: "https://t.me/hoodtrapstar111", link_label: t("tg.link"), dismissible: false, primary: true });
     const key = JSON.stringify(banners);
     if (list.dataset.key !== key) {
@@ -7270,12 +7270,7 @@
       banners.forEach((n) => {
         const row = el("div", "nb " + (n.style || "info"));
         const text = el("div", "nb-text");
-        if (n.title) {
-          const title = el("div", "nb-title");
-          if (n.badge) title.append(el("span", "tg-badge", n.badge));
-          title.append(document.createTextNode(n.title));
-          text.append(title);
-        }
+        if (n.title) text.append(el("div", "nb-title", n.title));
         if (n.body) text.append(el("div", "nb-body", n.body));
         row.append(text);
         if (n.link) row.append(linkBtn(n.primary ? "btn btn-sm btn-primary" : "btn btn-sm", n.link_label || nl("more"), n.link));

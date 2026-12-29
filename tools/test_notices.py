@@ -144,5 +144,40 @@ import usage_stats  # noqa: E402
 check("usage summary has no ad fields or ad helper",
       not hasattr(usage_stats, "_ads_of_day") and "ads" not in usage_stats.summary.__code__.co_names)
 
+# ---------------------------------------------------------------- upstream Telegram promo (Russian build: cut out)
+maint = S({"maintenance": {
+    "mode": "notice",
+    "title": "Maintenance: we're facing attacks every day",
+    "message": "We're working on it, so openhop may be slow or fail now and then. "
+               "Follow us on Telegram for the latest news. (t.me/openhop)",
+    "title_es": "Mantenimiento: estamos sufriendo ataques a diario",
+    "message_es": "Estamos trabajando en ello, así que openhop puede ir lento o fallar a ratos. "
+                  "Síguenos en Telegram para enterarte de todo. (t.me/openhop)",
+    "link": "https://t.me/openhop",
+}})
+mm = maint["maintenance"]
+check("maintenance text keeps the notice, drops the Telegram sentence",
+      mm["message"] == "We're working on it, so openhop may be slow or fail now and then." and
+      mm["message_es"] == "Estamos trabajando en ello, así que openhop puede ir lento o fallar a ratos.", repr(mm["message"]))
+check("maintenance Telegram link is dropped", mm["link"] == "" and mm["mode"] == "notice", repr(mm["link"]))
+
+m2 = S({"maintenance": {"mode": "notice", "title": "Follow us: t.me/openhop", "message": "Plain message.",
+                        "link": "https://example.com/help"}})
+check("maintenance keeps non-Telegram links and drops Telegram-only titles",
+      m2["maintenance"]["link"] == "https://example.com/help" and m2["maintenance"]["title"] == "" and
+      m2["maintenance"]["message"] == "Plain message.", str(m2["maintenance"]))
+
+n_tg = S({"notices": [
+    {"id": "n_1", "title": "News", "body": "Read more on Telegram: t.me/openhop", "link": "https://t.me/openhop"},
+    {"id": "n_2", "title": "News 2", "body": "Normal text", "link": "https://telegram.me/openhop"},
+    {"id": "n_3", "title": "News 3", "body": "Normal text. telegram.me/openhop", "link": "https://openhop.cfd/news"},
+]})["notices"]
+byid = {n["id"]: n for n in n_tg}
+check("notice Telegram links and mentions are cut, normal notices stay",
+      [n["id"] for n in n_tg] == ["n_1", "n_2", "n_3"] and
+      byid["n_1"]["body"] == "" and byid["n_1"]["link"] == "" and
+      byid["n_2"]["link"] == "" and byid["n_3"]["body"] == "Normal text." and
+      byid["n_3"]["link"] == "https://openhop.cfd/news", str(byid))
+
 print(f"{sum(res)}/{len(res)} passed")
 sys.exit(0 if all(res) else 1)
