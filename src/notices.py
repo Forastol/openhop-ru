@@ -51,22 +51,8 @@ TRUST_CACHE_FOR = 6 * 3600     # an old copy older than this is ignored (fail op
 MAX_BYTES = 64 * 1024
 TURBO_MAX_BYTES = 4 * 1024 * 1024   # with the Turbo list (4.0.2+): a full list can be ~1 MB
 
-# Ads (kind "ad", 4.0.0+): always labelled "Ad"/"Anuncio" by the window (LSSI art. 20), short fixed format, always
-# closable, the button only through openhop.cfd/go/<id> (counts the click, then the advertiser's page). At most 2 at
-# once and 1 as a popup; the popup at most once a UTC day, after that the ad stays as a banner. "Seen" is only kept
-# here (ids per UTC day) and goes out inside the anonymous daily usage summary, if that's on: no extra request.
-AD_GO = "https://openhop.cfd/go/"
-# Logos and videos only from openhop.cfd itself (the app never loads anything from the advertiser's servers).
-# A "pinned" ad (the advertiser paid more) can't be closed for good: its X only hides it until the next UTC day.
-# A video goes only in the popup: "hd" and a lighter "sd" fallback, plus a still "poster".
-AD_MEDIA = "https://openhop.cfd/ad-media/"
-_MEDIA_RE = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9_./-]{0,150}$")
-_IMG_EXT = (".png", ".webp", ".jpg", ".jpeg")
-_VID_EXT = (".mp4", ".webm")
-AD_TITLE, AD_BODY = 60, 140
-AD_SLOTS, AD_POPUPS, AD_BANNERS = 3, 1, 2   # 1 popup + 2 banners at most
-ADS_PER_DAY = 40   # paid ads rotate every hour, so one PC can see many in a day (the server takes up to 40)
-ADS_KEEP_DAYS = 10
+# Russian build: adverts from openhop.cfd (kind "ad") are cut out completely: they are dropped while parsing, never
+# shown, never counted and never sent in the anonymous usage summary.
 MODES = ("off", "notice", "block_soft", "block")
 STYLES = ("stripes", "info", "success", "warning", "danger", "plain")
 SHOWS = ("banner", "popup", "both")
@@ -75,7 +61,6 @@ MAX_NOTICES = 10
 _lock = threading.Lock()
 _VER_RE = re.compile(r"^\d{1,4}(\.\d{1,4}){0,3}$")
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
-_ORDER_RE = re.compile(r"o_[a-z0-9]{10}")
 _CTRL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f​-‏‪-‮⁦-⁩]")
 
 
@@ -131,9 +116,7 @@ def sanitize(raw) -> dict:
             if not isinstance(n, dict) or not isinstance(n.get("id"), str) or not _ID_RE.match(n["id"]):
                 continue
             if n.get("kind") == "ad":
-                ad = _sanitize_ad(n)
-                if ad:
-                    out["notices"].append(ad)
+                # Russian build: no adverts from openhop.cfd.
                 continue
             item = {
                 "kind": "notice",
@@ -151,49 +134,6 @@ def sanitize(raw) -> dict:
             if item["title"] or item["body"]:
                 out["notices"].append(item)
     return out
-
-
-def _sanitize_ad(n: dict) -> dict | None:
-    """An ad, or None. Its button may only go to openhop.cfd/go/<its id> (never straight to some other site)."""
-    link = _link(n.get("link"))
-    if link != AD_GO + n["id"]:
-        return None
-    one_line = lambda v, lim: _text(v, lim * 2).replace("\n", " ")[:lim].strip()  # noqa: E731
-    item = {
-        "kind": "ad", "id": n["id"], "style": "plain",
-        "title": one_line(n.get("title"), AD_TITLE), "body": one_line(n.get("body"), AD_BODY),
-        "title_es": one_line(n.get("title_es"), AD_TITLE), "body_es": one_line(n.get("body_es"), AD_BODY),
-        "link": link,
-        "link_label": _text(n.get("link_label"), 40), "link_label_es": _text(n.get("link_label_es"), 40),
-        "show": "popup" if n.get("show") == "popup" else "banner",
-        "dismissible": True,
-        "pinned": n.get("pinned") is True,
-        "lang": n.get("lang") if n.get("lang") in ("en", "es") else "",   # only for apps in this language
-        "logo": _media(n.get("logo"), _IMG_EXT),
-        "start": _num(n.get("start")), "end": _num(n.get("end")),
-        "min_version": _ver(n.get("min_version")), "max_version": _ver(n.get("max_version")),
-    }
-    order = n.get("view_order")
-    if isinstance(order, str) and _ORDER_RE.fullmatch(order):
-        item["view_order"] = order
-    v = n.get("video")
-    if item["show"] == "popup" and isinstance(v, dict):
-        video = {"hd": _media(v.get("hd"), _VID_EXT), "sd": _media(v.get("sd"), _VID_EXT),
-                 "poster": _media(v.get("poster"), _IMG_EXT)}
-        if video["hd"] or video["sd"]:
-            item["video"] = video
-    return item if item["title"] else None
-
-
-def _media(value, exts: tuple[str, ...]) -> str:
-    """A logo/video address, only under openhop.cfd/ad-media/ and only of the given kinds. Else ""."""
-    v = _link(value)
-    if not v.startswith(AD_MEDIA):
-        return ""
-    rest = v[len(AD_MEDIA):]
-    if not _MEDIA_RE.match(rest) or ".." in rest or "//" in rest or not rest.lower().endswith(exts):
-        return ""
-    return v
 
 
 def _vtuple(v: str) -> tuple[int, ...]:
@@ -228,11 +168,8 @@ def _localize(item: dict, keys: tuple[str, ...], es: bool) -> dict:
 
 
 def _shown(n: dict, es: bool) -> dict:
-    """A notice in the app's language. An ad's /go/ link also says that language (?l=), for the advertiser's stats."""
-    out = _localize(n, ("title", "body", "link_label"), es)
-    if out.get("kind") == "ad" and out.get("link") == AD_GO + str(out.get("id")):
-        out["link"] = out["link"] + ("?l=es" if es else "?l=en")
-    return out
+    """A notice in the app's language."""
+    return _localize(n, ("title", "body", "link_label"), es)
 
 
 # ---------------------------------------------------------------- storage
@@ -349,7 +286,6 @@ def current(version: str = VERSION) -> dict:
     es = spanish()
     state = _read_json(STATE_FILE)
     dismissed = set(state.get("dismissed") or [])
-    now = time.time()
 
     m = data["maintenance"]
     if m["mode"] != "off" and (not _for_version(m, version) or SKIP_FILE.is_file()):
@@ -358,41 +294,13 @@ def current(version: str = VERSION) -> dict:
     m["overridden"] = m["mode"] == "block_soft" and state.get("override") == _maint_key(data["maintenance"])
 
     notices = []
-    ads = popups = banners = 0
-    late = []   # today's already-seen popup ad: it stays as a banner only if a banner slot is left over
-    today = utc_day(now)
-    popup_used = state.get("ad_popup_day") == today
-    snoozed = state.get("snoozed") or {}
+    now = time.time()
     for n in data["notices"]:
         if (n["start"] and now < n["start"]) or (n["end"] and now > n["end"]) or not _for_version(n, version):
             continue
-        if n.get("pinned"):   # pinned ad: closing it only hides it for today
-            if snoozed.get(n["id"]) == today:
-                continue
-        elif n["dismissible"] and n["id"] in dismissed:
+        if n["dismissible"] and n["id"] in dismissed:
             continue
-        if n.get("kind") == "ad":
-            if n.get("lang") and n["lang"] != ("es" if es else "en"):
-                continue
-            if ads >= AD_SLOTS:
-                continue
-            if n["show"] == "popup":
-                if popups >= AD_POPUPS:
-                    continue
-                popups += 1
-                if popup_used:   # one ad popup a day at most; after that it stays as a banner (if one is free)
-                    late.append(_shown({**n, "show": "banner"}, es))
-                    continue
-            else:
-                if banners >= AD_BANNERS:
-                    continue
-                banners += 1
-            ads += 1
         notices.append(_shown(n, es))
-    for n in late:
-        if banners < AD_BANNERS:
-            banners += 1
-            notices.append(n)
     return {"maintenance": m, "notices": notices, "lang": "es" if es else "en"}
 
 
@@ -403,17 +311,8 @@ def blocked(version: str = VERSION) -> bool:
 
 
 def dismiss(notice_id: str, now: float | None = None) -> None:
-    """Close a notice for good, or, for a pinned ad, only until the next UTC day."""
+    """Close a notice for good."""
     if not isinstance(notice_id, str) or not _ID_RE.match(notice_id):
-        return
-    if any(n["id"] == notice_id and n.get("pinned") for n in _cached()["notices"]):
-        today = utc_day(now)
-        with _lock:
-            state = _read_json(STATE_FILE)
-            snoozed = {k: d for k, d in (state.get("snoozed") or {}).items() if d == today and isinstance(k, str)}
-            snoozed[notice_id] = today
-            state["snoozed"] = dict(list(snoozed.items())[-20:])
-            _write_json(STATE_FILE, state)
         return
     with _lock:
         state = _read_json(STATE_FILE)
@@ -429,39 +328,18 @@ def utc_day(ts: float | None = None) -> str:
 
 
 def ad_seen(notice_id: str, how: str = "banner", now: float | None = None, view_order: str = "") -> None:
-    """The window showed this ad (banner or popup). Kept per UTC day, only ids, for the daily usage summary."""
-    if not isinstance(notice_id, str) or not _ID_RE.match(notice_id):
-        return
-    day = utc_day(now)
-    with _lock:
-        state = _read_json(STATE_FILE)
-        seen = {d: [i for i in v if isinstance(i, str)][:ADS_PER_DAY] for d, v in (state.get("ads_seen") or {}).items()
-                if isinstance(d, str) and isinstance(v, list)}
-        ids = seen.get(day, [])
-        if notice_id not in ids and len(ids) < ADS_PER_DAY:
-            ids.append(notice_id)
-        seen[day] = ids
-        state["ads_seen"] = dict(sorted(seen.items())[-ADS_KEEP_DAYS:])
-        if isinstance(view_order, str) and _ORDER_RE.fullmatch(view_order):
-            orders = state.get("ad_orders_seen") or {}
-            today = orders.get(day, [])
-            if view_order not in today and len(today) < ADS_PER_DAY:
-                orders[day] = [*today, view_order]
-            state["ad_orders_seen"] = dict(sorted(orders.items())[-ADS_KEEP_DAYS:])
-        if how == "popup":
-            state["ad_popup_day"] = day
-        _write_json(STATE_FILE, state)
+    """Russian build: ads are removed, so nothing is counted or stored."""
+    return
 
 
 def ads_seen_on(day: str) -> list[str]:
-    """The ads shown on this PC on that UTC day (for usage_stats.summary)."""
-    v = (_read_json(STATE_FILE).get("ads_seen") or {}).get(day)
-    return [i for i in v if isinstance(i, str) and _ID_RE.match(i)][:ADS_PER_DAY] if isinstance(v, list) else []
+    """Russian build: ads are removed, so no ad views are ever reported."""
+    return []
 
 
 def ad_orders_seen_on(day: str) -> list[str]:
-    orders = (_read_json(STATE_FILE).get("ad_orders_seen") or {}).get(day)
-    return [o for o in orders if isinstance(o, str) and _ORDER_RE.fullmatch(o)][:ADS_PER_DAY] if isinstance(orders, list) else []
+    """Russian build: ads are removed, so no ad orders are ever reported."""
+    return []
 
 
 def continue_anyway() -> bool:

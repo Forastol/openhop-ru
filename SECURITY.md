@@ -37,6 +37,8 @@ These are the usual reasons, all with an innocent explanation:
 
 What openhop does **not** do: no keylogging, no screen capture, no reading of passwords, cookies, browser data or
 files outside OpenCode/openhop, no remote shell, no crypto mining, no ads, no payments. It never asks for money.
+Note: upstream openhop added ad banners/popups from openhop.cfd in 4.0.0; this Russian build removes them completely
+(ads are dropped while parsing, never shown, never counted and never reported in the usage summary).
 
 ## Everything that goes over the internet
 

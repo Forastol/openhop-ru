@@ -1727,37 +1727,8 @@
   .modal.notice-modal.stripes { border-top: 0; padding-top: 0; overflow: hidden; }
   .modal.notice-modal.stripes .stripes-band { margin: 0 -22px 18px; }
   .modal.notice-modal p { white-space: pre-line; }
-  /* Ads (kind "ad"): always labelled, amber edge, the advertiser's logo, a small "Advertise here".
-     Logos are usually transparent: shown whole (contain), no box behind; square ones just get rounded corners. */
-  .nb.ad { --nb: var(--amber); padding-top: 10px; padding-bottom: 10px; }
-  .nb.ad .nb-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .nb.ad .ad-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .nb.ad .nb-body { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .ad-logo { width: 40px; height: 40px; flex: none; border-radius: 8px; object-fit: contain; }
-  .ad-chip { display: inline-block; flex: none; font-size: 10.5px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase;
-             color: var(--amber-text); border: 1px solid var(--amber-line); background: var(--amber-soft);
-             padding: 1px 6px; border-radius: 3px; line-height: 1.45; }
-  .ad-own { background: none; border: 0; padding: 0; color: var(--muted); font-size: 11px; font-weight: 400;
-            text-decoration: underline; text-underline-offset: 2px; cursor: pointer; flex: none; white-space: nowrap; }
-  .ad-own:hover { color: var(--paper); }
-  .ad-own-row { display: flex; justify-content: flex-end; margin-top: -3px; padding-right: 4px; }
-  .modal.notice-modal.ad { border-top-color: var(--amber); width: 480px; }
-  .modal.notice-modal.ad.has-video { width: 580px; }
-  .ad-pop-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
   .notice-main { display: flex; gap: 14px; align-items: flex-start; }
   .notice-text { flex: 1; min-width: 0; }
-  .notice-main .ad-logo { width: 52px; height: 52px; border-radius: 10px; }
-  .modal.notice-modal.ad h3 { margin-bottom: 4px; }
-  .modal.notice-modal.ad p { margin-bottom: 18px; }
-  .ad-media { position: relative; margin: 0 0 16px; border-radius: 6px; overflow: hidden; background: #111214;
-              aspect-ratio: 16 / 9; box-shadow: 0 0 0 1px rgba(255,255,255,0.08); }
-  .ad-media video { display: block; width: 100%; height: 100%; object-fit: cover; }
-  .ad-sound { position: absolute; right: 10px; bottom: 10px; width: 32px; height: 32px; display: grid; place-items: center;
-              border: 1px solid rgba(255,255,255,0.18); border-radius: 6px; background: rgba(20,21,24,0.72); color: var(--paper);
-              cursor: pointer; padding: 0; }
-  .ad-sound:hover { background: rgba(20,21,24,0.9); border-color: rgba(255,255,255,0.32); }
-  .ad-sound[data-icon]::before { width: 16px; height: 16px; margin: 0; }
-  .modal-actions .ad-never { margin-right: auto; padding-left: 0; }
   @media (prefers-reduced-motion: reduce) {
     .stripes-band, .nb.stripes::before { animation: none; }
   }
@@ -2680,16 +2651,7 @@
   <div id="noticeBg" class="modal-backdrop">
     <div class="modal notice-modal" id="noticeBox" role="dialog" aria-modal="true" aria-labelledby="noticeTitle">
       <div id="noticeStripes" class="stripes-band" hidden></div>
-      <div id="noticeAdHead" class="ad-pop-head" hidden>
-        <span id="noticeAdChip" class="ad-chip"></span>
-        <button id="noticeAdOwn" class="ad-own" type="button"></button>
-      </div>
-      <div id="noticeMedia" class="ad-media" hidden>
-        <video id="noticeVideo" muted playsinline loop preload="metadata"></video>
-        <button id="noticeSound" class="ad-sound" type="button" data-icon="sound-off"></button>
-      </div>
       <div class="notice-main">
-        <img id="noticeLogo" class="ad-logo" alt="" hidden>
         <div class="notice-text"><h3 id="noticeTitle"></h3><p id="noticeBody"></p></div>
       </div>
       <div id="noticeActions" class="modal-actions"></div>
@@ -3416,8 +3378,6 @@
       "nt.cancel": "Cancel",
       "nt.ok": "OK",
       "nt.never": "Don't show again",
-      "nt.ad": "Ad",
-      "nt.advertise": "Advertise here",
       "nt.visit": "Visit",
       "nt.hide": "Hide",
       "nt.hideToday": "Hide for today",
@@ -4154,8 +4114,6 @@
       "nt.cancel": "Cancelar",
       "nt.ok": "Vale",
       "nt.never": "No volver a mostrar",
-      "nt.ad": "Anuncio",
-      "nt.advertise": "Anúnciate aquí",
       "nt.visit": "Ver",
       "nt.hide": "Ocultar",
       "nt.hideToday": "Ocultar por hoy",
@@ -4895,8 +4853,6 @@
       "nt.cancel": "Отмена",
       "nt.ok": "ОК",
       "nt.never": "Больше не показывать",
-      "nt.ad": "Реклама",
-      "nt.advertise": "Реклама здесь",
       "nt.visit": "Перейти",
       "nt.hide": "Скрыть",
       "nt.hideToday": "Скрыть до завтра",
@@ -7246,22 +7202,6 @@
     b.onclick = () => api().open_link(url);
     return b;
   }
-  // "Advertise here": the advertiser panel (signed in by the app), or the ads page as a fallback.
-  const ADS_URL = () => (LANG === "es" ? "https://advertise.openhop.cfd/es" : "https://advertise.openhop.cfd/");
-  function adLogo(src) {
-    const img = el("img", "ad-logo");
-    img.alt = "";
-    img.onerror = () => img.remove();
-    img.src = src;
-    return img;
-  }
-  function adOwnLink() {
-    const b = el("button", "ad-own", nl("advertise"));
-    b.type = "button";
-    // Opens the advertiser panel already signed in (no email needed to start); the ads page if that fails.
-    b.onclick = () => (api().open_ads_panel ? api().open_ads_panel() : api().open_link(ADS_URL()));
-    return b;
-  }
   async function loadNotices() {
     if (!api() || !api().get_notices) return;
     try { noticesData = await api().get_notices(); renderNotices(); } catch (e) { console.error(e); }
@@ -7312,38 +7252,20 @@
       list.dataset.key = key;
       list.replaceChildren();
       banners.forEach((n) => {
-        const isAd = n.kind === "ad";
-        const row = el("div", "nb " + (isAd ? "plain ad" : (n.style || "info")));
+        const row = el("div", "nb " + (n.style || "info"));
         const text = el("div", "nb-text");
-        if (isAd) {
-          // Always labelled as an ad (LSSI art. 20); the button goes through openhop.cfd/go/<id>.
-          const t = el("div", "nb-title");
-          t.append(el("span", "ad-chip", nl("ad")));
-          if (n.title) t.append(el("span", "ad-t", n.title));
-          text.append(t);
-          if (n.body) text.append(el("div", "nb-body", n.body));
-          if (n.logo) row.append(adLogo(n.logo));
-          api().ad_seen && api().ad_seen(n.id, "banner", n.view_order || "");
-        } else {
-          if (n.title) text.append(el("div", "nb-title", n.title));
-          if (n.body) text.append(el("div", "nb-body", n.body));
-        }
+        if (n.title) text.append(el("div", "nb-title", n.title));
+        if (n.body) text.append(el("div", "nb-body", n.body));
         row.append(text);
-        if (n.link) row.append(linkBtn(isAd ? "btn btn-sm btn-primary" : "btn btn-sm", n.link_label || nl(isAd ? "visit" : "more"), n.link));
+        if (n.link) row.append(linkBtn("btn btn-sm", n.link_label || nl("more"), n.link));
         if (n.dismissible && n.id) {
           const x = el("button", "nb-x", "×");
-          x.title = nl(n.pinned ? "hideToday" : "hide");
+          x.title = nl("hide");
           x.onclick = async () => { await api().dismiss_notice(n.id); await loadNotices(); };
           row.append(x);
         }
         list.append(row);
       });
-      // One "Advertise here" for all the ad banners, under them (not repeated on each one).
-      if (banners.some((n) => n.kind === "ad")) {
-        const own = el("div", "ad-own-row");
-        own.append(adOwnLink());
-        list.append(own);
-      }
     }
 
     // 3. popups: maintenance "notice" once per start, announcements once per start until "don't show again"
@@ -7360,14 +7282,6 @@
       popupsShown.add("n|" + n.id);
       const buttons = [];
       const never = { label: nl("never"), cls: "btn btn-sm btn-ghost", run: async () => { await api().dismiss_notice(n.id); await loadNotices(); } };
-      if (n.kind === "ad") {
-        // The ad's own button is the main one. "Don't show again" only when the advertiser didn't pay to pin it.
-        if (!n.pinned) buttons.push({ ...never, cls: "btn btn-sm btn-ghost ad-never" });
-        buttons.push({ label: nl("close"), cls: "btn btn-sm" });
-        if (api().ad_seen) api().ad_seen(n.id, "popup", n.view_order || "");
-        showNoticePopup({ title: n.title, body: n.body, link: n.link, link_label: n.link_label || nl("visit"), buttons, ad: n });
-        return;
-      }
       if (n.dismissible) buttons.push(never);
       buttons.push({ label: nl("ok"), cls: "btn btn-sm btn-solid" });
       showNoticePopup({ style: n.style, title: n.title, body: n.body, link: n.link, link_label: n.link_label, buttons });
@@ -7377,70 +7291,23 @@
   function showNoticePopup(p, urgent = false) {
     const bg = $("noticeBg");
     if (bg.classList.contains("show") && !urgent) { popupQueue.push(p); return; }
-    const ad = p.ad || null;
-    const video = ad && ad.video ? ad.video : null;
-    $("noticeBox").className = "modal notice-modal " + (ad ? "plain ad" + (video ? " has-video" : "") : (p.style || "info"));
-    $("noticeStripes").hidden = p.style !== "stripes" || !!ad;
-    $("noticeAdHead").hidden = !ad;
-    $("noticeAdChip").textContent = nl("ad");
-    $("noticeAdOwn").textContent = nl("advertise");
-    $("noticeAdOwn").onclick = () => (api().open_ads_panel ? api().open_ads_panel() : api().open_link(ADS_URL()));
-    const logo = $("noticeLogo");
-    logo.hidden = !(ad && ad.logo);
-    logo.onerror = () => { logo.hidden = true; };
-    if (ad && ad.logo) logo.src = ad.logo; else logo.removeAttribute("src");
-    playAdVideo(video);
+    $("noticeBox").className = "modal notice-modal " + (p.style || "info");
+    $("noticeStripes").hidden = p.style !== "stripes";
     $("noticeTitle").textContent = p.title || "";
     $("noticeBody").textContent = p.body || "";
     const acts = $("noticeActions");
     acts.replaceChildren();
-    if (p.link && !ad) acts.append(linkBtn("btn btn-sm", p.link_label || nl("more"), p.link));
+    if (p.link) acts.append(linkBtn("btn btn-sm", p.link_label || nl("more"), p.link));
     (p.buttons || []).forEach((b) => {
       const btn = el("button", b.cls, b.label);
       btn.onclick = async () => { closeNoticePopup(); if (b.run) await b.run(); };
       acts.append(btn);
     });
-    if (p.link && ad) {   // the ad's button: last, solid amber; it also closes the popup
-      const go = linkBtn("btn btn-sm btn-solid", p.link_label, p.link);
-      go.onclick = () => { api().open_link(p.link); closeNoticePopup(); };
-      acts.append(go);
-    }
     bg.classList.remove("closing");
     bg.classList.add("show");
   }
-  // Video ads (popup only): the HD file, or the lighter SD one on a slow or metered connection,
-  // or when HD fails or hasn't started after 4 s. Muted until the user turns the sound on.
-  let adVideoTimer = 0;
-  function playAdVideo(v) {
-    const box = $("noticeMedia"), vid = $("noticeVideo"), snd = $("noticeSound");
-    clearTimeout(adVideoTimer);
-    vid.onerror = vid.onplaying = null;
-    if (!v) { box.hidden = true; vid.pause(); vid.removeAttribute("src"); vid.removeAttribute("poster"); return; }
-    box.hidden = false;
-    const c = navigator.connection || {};
-    const slow = !!(c.saveData || (c.downlink && c.downlink < 4) || /(^|-)(2g|3g)$/.test(c.effectiveType || ""));
-    const order = (slow ? [v.sd, v.hd] : [v.hd, v.sd]).filter(Boolean);
-    let i = 0;
-    const load = () => {
-      vid.src = order[i];
-      vid.play().catch(() => {});
-      clearTimeout(adVideoTimer);
-      adVideoTimer = setTimeout(() => { if (vid.readyState < 3) next(); }, 4000);
-    };
-    const next = () => { if (i + 1 < order.length) { i++; load(); } };
-    if (v.poster) vid.poster = v.poster; else vid.removeAttribute("poster");
-    vid.muted = true;
-    snd.dataset.icon = "sound-off";
-    snd.title = nl("sound");
-    snd.setAttribute("aria-label", nl("sound"));
-    snd.onclick = () => { vid.muted = !vid.muted; snd.dataset.icon = vid.muted ? "sound-off" : "sound-on"; };
-    vid.onerror = next;
-    vid.onplaying = () => clearTimeout(adVideoTimer);
-    load();
-  }
   function closeNoticePopup() {
     const bg = $("noticeBg");
-    playAdVideo(null);
     bg.classList.remove("show");
     const next = popupQueue.shift();
     if (next) setTimeout(() => showNoticePopup(next), 150);

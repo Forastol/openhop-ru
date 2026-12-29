@@ -6,8 +6,8 @@ per UTC hour, in guard\\usage_days.json. Once a day finished, a short anonymous 
 What one summary holds: the UTC day, the openhop version, a random id made on this PC (the site keeps only a
 week-salted hash of it, so weeks can't be linked), and counts per UTC hour. Never an address, a chat, a message,
 a file name or anything typed. The messages part is only a count of OpenCode Zen (free) answers per hour, how many
-chats they were in and their token total. Since 4.0.0 also the ids of the ads the window showed that day (at most 40) and the app's language,
-so advertisers get "approximate views". The switch is "share_usage" in app_settings.json (on unless turned off).
+chats they were in and their token total. The switch is "share_usage" in app_settings.json (on unless turned off).
+Russian build: ads are removed, so no ad ids, view orders or advertiser language stats are ever sent.
 """
 from __future__ import annotations
 
@@ -217,30 +217,7 @@ def summary(data: dict, day: str, db: Path | None = None) -> dict | None:
         "chats": m["chats"],
         "max_chats_hour": m["max_chats_hour"],
         "tok": m["tok"],
-        **_ads_of_day(day),
     }
-
-
-def _ads_of_day(day: str) -> dict:
-    """{"ads": [ids]} for the ads this PC showed that day (approximate views for advertisers), or {}."""
-    try:
-        import notices
-        ids = notices.ads_seen_on(day)
-        orders = notices.ad_orders_seen_on(day)
-    except Exception:
-        ids, orders = [], []
-    if not ids:
-        return {}
-    try:
-        lang = "es" if notices.spanish() else "en"   # views per language for advertisers
-    except Exception:
-        lang = ""
-    result = {"ads": ids}
-    if lang:
-        result["lang"] = lang
-    if orders:
-        result["ad_orders"] = orders
-    return result
 
 
 def _post(body: dict, timeout: float = 15.0) -> tuple[int, dict]:

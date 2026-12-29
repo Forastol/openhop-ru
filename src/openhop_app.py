@@ -1758,23 +1758,6 @@ class AvatarControlApi:
         notices.dismiss(str(notice_id))
         return {"ok": True}
 
-    def ad_seen(self, notice_id: str, how: str = "banner", view_order: str = "") -> dict:
-        """The window showed an ad (only its id is kept, per day; see notices.ad_seen)."""
-        import notices
-        notices.ad_seen(str(notice_id), "popup" if how == "popup" else "banner", view_order=view_order)
-        return {"ok": True}
-
-    def open_ads_panel(self) -> dict:
-        """«Advertise here»: the advertiser panel, already signed in for this PC (see ads_panel.py)."""
-        try:
-            import ads_panel
-            url = ads_panel.panel_url(ui_lang() == "es")
-        except Exception as exc:
-            append_log(DEST_DIR / "logs" / "notices.log", f"open_ads_panel failed: {exc}")
-            url = "https://advertise.openhop.cfd/es" if ui_lang() == "es" else "https://advertise.openhop.cfd/"
-        webbrowser.open(url)
-        return {"ok": True}
-
     def maintenance_continue(self) -> dict:
         import notices
         return {"ok": notices.continue_anyway()}

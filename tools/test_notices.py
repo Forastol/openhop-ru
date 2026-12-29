@@ -111,8 +111,10 @@ with patch.object(notices, "_turbo_since", return_value=-1), serve_response({liv
     check("Turbo off: no list asked", notices.fetch() and urls == [live])
 check("Turbo off: nothing kept", not turbo.FEED_FILE.exists())
 
-# ---------------------------------------------------------------- ads
-GO = notices.AD_GO
+# ---------------------------------------------------------------- ads (Russian build: cut out)
+import time  # noqa: E402
+
+GO = "https://openhop.cfd/go/"
 
 
 def ad(i, **kw):
@@ -120,111 +122,27 @@ def ad(i, **kw):
             "min_version": "4.0.0", **kw}
 
 
-d = S({"notices": [ad("n_a1"), ad("n_bad", link="https://evil.example/"), ad("n_bad2", link=GO + "n_other"),
-                   ad("n_long", title="x" * 90, body="y\n" * 100, dismissible=False, show="both", style="danger")]})
-ids = [n["id"] for n in d["notices"]]
-check("ad kept with its own /go/ link", "n_a1" in ids)
-check("ad with a link not to openhop.cfd/go/<its id> is dropped", "n_bad" not in ids and "n_bad2" not in ids)
-long_ad = next(n for n in d["notices"] if n["id"] == "n_long")
-check("ad texts cut to 60/140 and one line",
-      len(long_ad["title"]) == 60 and len(long_ad["body"]) <= 140 and "\n" not in long_ad["body"], long_ad["body"][:20])
-check("ad always closable, banner unless popup, plain style",
-      long_ad["dismissible"] is True and long_ad["show"] == "banner" and long_ad["style"] == "plain")
-check("plain notices say kind notice", S({"notices": [{"id": "n_x", "title": "hi"}]})["notices"][0]["kind"] == "notice")
-
-import time  # noqa: E402
-
-
 def serve(items):
     notices.CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
     notices.CACHE_FILE.write_text(json.dumps({"fetched": int(time.time()), "data": S({"notices": items})}), encoding="utf-8")
 
 
-serve([ad("n_p1", show="popup"), ad("n_p2", show="popup"), ad("n_b1"), ad("n_b2"), ad("n_b3"), {"id": "n_note", "title": "hi"}])
-cur = [n["id"] for n in notices.current("4.0.0")["notices"]]
-check("slots: 3 ads max (1 popup + 2 banners), notices untouched", cur == ["n_p1", "n_b1", "n_b2", "n_note"], str(cur))
-check("old version (3.8.1) never sees ads", [n["id"] for n in notices.current("3.8.1")["notices"]] == ["n_note"])
-notices.ad_seen("n_p1", "popup")
-again = [n["id"] for n in notices.current("4.0.0")["notices"]]
-check("seen popup never pushes out a banner ad", again == ["n_b1", "n_b2", "n_note"], str(again))
+d = S({"notices": [ad("n_a1"), ad("n_bad", link="https://evil.example/"), {"id": "n_note", "title": "hi"}]})
+ids = [n["id"] for n in d["notices"]]
+check("ads from openhop.cfd are dropped", ids == ["n_note"], str(ids))
+check("plain notices keep kind notice", d["notices"][0]["kind"] == "notice")
 serve([ad("n_p1", show="popup"), ad("n_b1"), {"id": "n_note", "title": "hi"}])
-again = {n["id"]: n["show"] for n in notices.current("4.0.0")["notices"]}
-check("ad popup at most once a day: then it stays as a banner if one is free", again.get("n_p1") == "banner", str(again))
-notices.ad_seen("n_b1", "banner")
-notices.ad_seen("n_b1", "banner")
+check("no ads are shown, even from an old cache; notices stay",
+      [n["id"] for n in notices.current("4.0.0")["notices"]] == ["n_note"])
+notices.ad_seen("n_p1", "popup")
+notices.ad_seen("n_b1", "banner", view_order="o_1234567890")
 today = notices.utc_day()
-check("seen ids per UTC day, no repeats", notices.ads_seen_on(today) == ["n_p1", "n_b1"], str(notices.ads_seen_on(today)))
-notices.ad_seen("n_b1", view_order="o_1234567890")
-notices.ad_seen("n_b1", view_order="o_1234567890")
-notices.ad_seen("n_p1", view_order="not-an-order")
-check("only actual views orders are kept, once per UTC day",
-      notices.ad_orders_seen_on(today) == ["o_1234567890"] and notices.ads_seen_on(today) == ["n_p1", "n_b1"])
-notices.dismiss("n_b1")
-check("a closed ad stays closed", "n_b1" not in [n["id"] for n in notices.current("4.0.0")["notices"]])
-
-# logo / video / pinned
-M_ = notices.AD_MEDIA
-d = S({"notices": [
-    ad("n_l1", logo=M_ + "n_l1/logo.png", pinned=True),
-    ad("n_l2", logo="https://evil.example/x.png"),
-    ad("n_l3", logo=M_ + "../secret.png"),
-    ad("n_l4", logo=M_ + "n_l4/logo.svg"),
-    ad("n_v1", show="popup", video={"hd": M_ + "n_v1/hd.mp4", "sd": M_ + "n_v1/sd.webm", "poster": M_ + "n_v1/p.webp"}),
-    ad("n_v2", show="banner", video={"hd": M_ + "n_v2/hd.mp4"}),
-    ad("n_v3", show="popup", video={"hd": "https://cdn.example/hd.mp4"}),
-]})
-by = {n["id"]: n for n in d["notices"]}
-check("logo from openhop.cfd/ad-media kept", by["n_l1"]["logo"] == M_ + "n_l1/logo.png")
-check("logo from elsewhere, with .. or svg is dropped",
-      by["n_l2"]["logo"] == "" and by["n_l3"]["logo"] == "" and by["n_l4"]["logo"] == "")
-check("pinned only when true", by["n_l1"]["pinned"] is True and by["n_l2"]["pinned"] is False)
-check("video kept on popups", by["n_v1"].get("video", {}).get("sd") == M_ + "n_v1/sd.webm")
-check("no video on banners or from other hosts", "video" not in by["n_v2"] and "video" not in by["n_v3"])
-
-serve([ad("n_pin", pinned=True), ad("n_free")])
-notices.dismiss("n_pin")
-notices.dismiss("n_free")
-ids_now = [n["id"] for n in notices.current("4.0.0")["notices"]]
-check("closing a pinned ad hides it for today only", "n_pin" not in ids_now and "n_free" not in ids_now, str(ids_now))
-tomorrow = time.time() + 86400
-st = json.loads(notices.STATE_FILE.read_text(encoding="utf-8"))
-check("pinned ad not closed for good", "n_pin" not in st.get("dismissed", []) and st.get("snoozed", {}).get("n_pin") == today)
-_real_time = notices.time.time
-notices.time.time = lambda: tomorrow
-try:
-    serve([ad("n_pin", pinned=True), ad("n_free")])   # a fresh copy "tomorrow"
-    back = [n["id"] for n in notices.current("4.0.0")["notices"]]
-finally:
-    notices.time.time = _real_time
-check("next day the pinned ad is back, the other stays closed", back == ["n_pin"], str(back))
-
+check("ad views are never stored", notices.ads_seen_on(today) == [] and notices.ad_orders_seen_on(today) == [])
+notices.dismiss("n_note")
+check("notices can still be closed", [n["id"] for n in notices.current("4.0.0")["notices"]] == [])
 import usage_stats  # noqa: E402
-payload = usage_stats._ads_of_day(today)
-check("usage summary carries the day's ads, views orders and app language",
-      payload.get("ads") == ["n_p1", "n_b1"] and payload.get("ad_orders") == ["o_1234567890"]
-      and payload.get("lang") in ("en", "es") and usage_stats._ads_of_day("2001-01-01") == {})
-
-
-serve([ad("n_onlyes", lang="es"), ad("n_onlyen", lang="en"), ad("n_both")])
-_sp = notices.spanish
-try:
-    notices.spanish = lambda: True
-    es_ids = [n["id"] for n in notices.current("4.0.0")["notices"]]
-    notices.spanish = lambda: False
-    en_ids = [n["id"] for n in notices.current("4.0.0")["notices"]]
-finally:
-    notices.spanish = _sp
-check("an ad for one language only goes to apps in that language", es_ids == ["n_onlyes", "n_both"] and en_ids == ["n_onlyen", "n_both"], f"{es_ids} {en_ids}")
-
-serve([ad("n_lnk")])
-try:
-    notices.spanish = lambda: True
-    lnk_es = [n.get("link") for n in notices.current("4.0.0")["notices"]]
-    notices.spanish = lambda: False
-    lnk_en = [n.get("link") for n in notices.current("4.0.0")["notices"]]
-finally:
-    notices.spanish = _sp
-check("the ad's /go/ link says the app's language", lnk_es == [GO + "n_lnk?l=es"] and lnk_en == [GO + "n_lnk?l=en"], f"{lnk_es} {lnk_en}")
+check("usage summary has no ad fields or ad helper",
+      not hasattr(usage_stats, "_ads_of_day") and "ads" not in usage_stats.summary.__code__.co_names)
 
 print(f"{sum(res)}/{len(res)} passed")
 sys.exit(0 if all(res) else 1)
