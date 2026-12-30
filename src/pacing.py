@@ -7,6 +7,7 @@ use is spread over the day and addresses stay free for everyone else.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 from contextlib import contextmanager
@@ -15,6 +16,7 @@ from dataclasses import dataclass
 from ouc_common import DEST_DIR, L, append_log
 
 PACING_FILE = DEST_DIR / "pacing.db"
+SETTINGS_FILE = DEST_DIR / "app_settings.json"
 SHARED_MODES = frozenset({"warp", "clean", "tor"})
 RESET_OFFSET = 3900  # OpenCode's daily reset: a bit after 01:00 UTC (see ouc_common.next_free_reset)
 KEEP_SECONDS = 3 * 86400
@@ -28,6 +30,17 @@ class Pace:
 
 # Usage figures, Nov 2026: 9 in 10 PCs get fewer than 20 working addresses a day, so they never wait.
 PACE = Pace(steps=((20, 5 * 60), (30, 15 * 60), (50, 40 * 60)))
+# "Aggressive mode" (app_settings.json "aggressive_mode", off by default): much shorter waits.
+PACE_AGGRESSIVE = Pace(steps=((20, 60), (30, 3 * 60), (50, 5 * 60)))
+
+
+def aggressive_enabled() -> bool:
+    """The app's explicit 'aggressive mode' switch. Read directly: workers must not import UI modules."""
+    try:
+        raw = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+        return bool(raw.get("aggressive_mode", False)) if isinstance(raw, dict) else False
+    except Exception:
+        return False
 
 
 @contextmanager
@@ -66,7 +79,8 @@ def next_address_at(mode: str, now: int | None = None) -> int:
     except (OSError, sqlite3.Error) as exc:
         _log_error(exc)
         return 0
-    gap = max((seconds for after, seconds in PACE.steps if count >= after), default=0)
+    pace = PACE_AGGRESSIVE if aggressive_enabled() else PACE
+    gap = max((seconds for after, seconds in pace.steps if count >= after), default=0)
     return int(last) + gap if gap and last and now < int(last) + gap else 0
 
 

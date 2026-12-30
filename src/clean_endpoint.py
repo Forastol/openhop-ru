@@ -86,6 +86,12 @@ def set_custom_endpoint(endpoint: str) -> tuple[bool, str]:
     except Exception:
         pass
 
+    started = time.monotonic()
+    try:
+        import egress_router
+        route = egress_router.clean_route(endpoint)
+    except Exception:
+        egress_router, route = None, ""
     rc, msg = run_warp(["tunnel", "endpoint", "set", endpoint.strip()], warp_bin=warp_bin)
     if rc == 0:
         run_warp(["tunnel", "rotate-keys"], warp_bin=warp_bin)
@@ -96,8 +102,14 @@ def set_custom_endpoint(endpoint: str) -> tuple[bool, str]:
             raw_low = raw.lower()
             # "unstable" simply means ping latency is elevated; traffic still flows normally!
             if conn and "unable" not in raw_low and "mitm" not in raw_low:
+                if egress_router:
+                    egress_router.note(route, True, (time.monotonic() - started) * 1000.0)
                 return True, L(f"WARP is connected through {endpoint}.", f"WARP está conectado a través de {endpoint}.", f"WARP подключён через {endpoint}.")
+        if egress_router:
+            egress_router.note(route, False, (time.monotonic() - started) * 1000.0)
         return True, L(f"WARP now uses {endpoint} (still connecting…).", f"WARP ahora usa {endpoint} (todavía conectando…).", f"Теперь WARP использует {endpoint} (соединение ещё устанавливается…).")
+    if egress_router:
+        egress_router.note(route, False, (time.monotonic() - started) * 1000.0)
     return False, L(f"Couldn't set the entry point: {msg}", f"No se pudo poner el punto de entrada: {msg}", f"Не удалось задать точку входа: {msg}")
 
 
@@ -116,6 +128,11 @@ def reset_custom_endpoint() -> tuple[bool, str]:
         pass
     run_warp(["tunnel", "rotate-keys"], warp_bin=warp_bin)
     run_warp(["connect"], warp_bin=warp_bin)
+    try:
+        import egress_router
+        egress_router.note(egress_router.clean_route("default"), True)
+    except Exception:
+        pass
     return True, L("WARP is back on its normal entry point.", "WARP vuelve a usar su punto de entrada normal.", "WARP снова использует обычную точку входа.")
 
 
@@ -123,6 +140,10 @@ def auto_heal_warp_endpoint(timeout: float = 1.0) -> tuple[bool, str]:
     """Benchmark clean endpoints concurrently and connect to the fastest available one."""
     from concurrent.futures import ThreadPoolExecutor
 
+    try:
+        import egress_router
+    except Exception:
+        egress_router = None
     results: list[tuple[float, str]] = []
     with ThreadPoolExecutor(max_workers=10) as executor:
         future_map = {
@@ -133,6 +154,8 @@ def auto_heal_warp_endpoint(timeout: float = 1.0) -> tuple[bool, str]:
             ep = future_map[fut]
             try:
                 lat = fut.result()
+                if egress_router:
+                    egress_router.note(egress_router.clean_route(ep), lat is not None, lat)
                 if lat is not None:
                     results.append((lat, ep))
             except Exception:
@@ -141,7 +164,11 @@ def auto_heal_warp_endpoint(timeout: float = 1.0) -> tuple[bool, str]:
     if not results:
         return False, L("No entry point answered.", "Ningún punto de entrada respondió.", "Ни одна точка входа не ответила.")
 
-    results.sort(key=lambda x: x[0])
+    # Prefer endpoints that worked reliably before, then the fastest current answer.
+    if egress_router:
+        results.sort(key=lambda x: (-egress_router.score(egress_router.clean_route(x[1])), x[0]))
+    else:
+        results.sort(key=lambda x: x[0])
     fastest_lat, fastest_ep = results[0]
     ok, msg = set_custom_endpoint(fastest_ep)
     if ok:

@@ -24,6 +24,8 @@ class PaceTests(unittest.TestCase):
         tmp = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="openhop-pacing-")))
         stack.enter_context(patch.object(pacing, "PACING_FILE", tmp / "pacing.db"))
         stack.enter_context(patch.object(pacing, "DEST_DIR", tmp))
+        # Never read the real app_settings.json (aggressive_mode on a developer PC would change the gaps).
+        stack.enter_context(patch.object(pacing, "SETTINGS_FILE", tmp / "app_settings.json"))
         self.clock = stack.enter_context(patch.object(pacing.time, "time", return_value=NOW))
 
     def worked(self, n, start):

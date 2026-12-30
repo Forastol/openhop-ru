@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 import os
 import socket
+import time
 from pathlib import Path
 from typing import Literal
 
+import egress_router
 from ouc_common import DEFAULT_WARP_SCOPE, LANE_DIR, L, ensure_dirs
 from tor_manager import (
     get_active_tor_target,
@@ -21,6 +23,21 @@ EgressType = Literal["warp", "tor", "custom", "vpn"]
 # Kept across every set_egress_config() call: they're preferences, not part of one connection type.
 STICKY_KEYS = ("vpn_id",)
 EGRESS_CONFIG_FILE = LANE_DIR / "egress_mode.json"
+_IMPORT_LANE_DIR = LANE_DIR
+_IMPORT_EGRESS_CONFIG_FILE = LANE_DIR / "egress_mode.json"
+
+
+def _egress_config_file() -> Path:
+    """Use an explicitly patched EGRESS_CONFIG_FILE, otherwise follow the live LANE_DIR."""
+    if EGRESS_CONFIG_FILE != _IMPORT_EGRESS_CONFIG_FILE:
+        return Path(EGRESS_CONFIG_FILE)
+    return Path(LANE_DIR) / "egress_mode.json"
+
+
+def _proxy_index_file() -> Path:
+    if PROXY_INDEX_FILE != _IMPORT_LANE_DIR / "custom_proxy_index.txt":
+        return Path(PROXY_INDEX_FILE)
+    return Path(LANE_DIR) / "custom_proxy_index.txt"
 
 
 def get_default_warp_scope() -> str:
@@ -30,9 +47,10 @@ def get_default_warp_scope() -> str:
 def get_egress_config() -> dict:
     """Read the active egress routing configuration."""
     default_scope = get_default_warp_scope()
-    if EGRESS_CONFIG_FILE.is_file():
+    cfg_file = _egress_config_file()
+    if cfg_file.is_file():
         try:
-            cfg = json.loads(EGRESS_CONFIG_FILE.read_text(encoding="utf-8"))
+            cfg = json.loads(cfg_file.read_text(encoding="utf-8"))
             if "warp_scope" not in cfg:
                 cfg["warp_scope"] = default_scope
             return cfg
@@ -78,9 +96,13 @@ def set_egress_config(
             cfg[key] = old[key]
     if extra:
         cfg.update(extra)
-    EGRESS_CONFIG_FILE.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    cfg_file = _egress_config_file()
+    cfg_file.parent.mkdir(parents=True, exist_ok=True)
+    cfg_file.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
     try:
-        (LANE_DIR / "custom_proxy_index.txt").write_text("0", encoding="utf-8")
+        idx_file = _proxy_index_file()
+        idx_file.parent.mkdir(parents=True, exist_ok=True)
+        idx_file.write_text("0", encoding="utf-8")
     except Exception:
         pass
     return cfg
@@ -215,7 +237,7 @@ def proxy_label(entry: dict) -> str:
 
 def _current_index(total: int) -> int:
     try:
-        return int(PROXY_INDEX_FILE.read_text(encoding="utf-8").strip()) % total
+        return int(_proxy_index_file().read_text(encoding="utf-8").strip()) % total
     except Exception:
         return 0
 
@@ -242,7 +264,9 @@ def rotate_custom_proxy() -> tuple[bool, str]:
         return True, L(f"Only one proxy ({one}). Add more (one per line, or import a list) to switch between them automatically.",
                        f"Solo hay un proxy ({one}). Añade más (uno por línea, o importa una lista) para cambiar entre ellos automáticamente.", f"В списке только один прокси ({one}). Добавьте ещё (по одному в строке или импортируйте список), чтобы переключаться между ними автоматически.")
     new_idx = (_current_index(len(entries)) + 1) % len(entries)
-    PROXY_INDEX_FILE.write_text(str(new_idx), encoding="utf-8")
+    idx_file = _proxy_index_file()
+    idx_file.parent.mkdir(parents=True, exist_ok=True)
+    idx_file.write_text(str(new_idx), encoding="utf-8")
     label = proxy_label(entries[new_idx])
     return True, L(f"Switched to proxy #{new_idx + 1}/{len(entries)}: {label}",
                    f"Cambiado al proxy n.º {new_idx + 1}/{len(entries)}: {label}", f"Выбран прокси №{new_idx + 1}/{len(entries)}: {label}")
@@ -329,61 +353,197 @@ def custom_proxy_exit_ip(timeout: float) -> str:
     host = "api64.ipify.org"
     context = ssl.create_default_context()
     conn = HTTPSConnection(host, timeout=timeout, context=context)
+    entry = entries[_current_index(len(entries))]
+    started = time.monotonic()
     try:
-        with _open_custom_entry(host, 443, entries[_current_index(len(entries))], cfg.get("custom_type", "socks5").lower(), timeout) as sock:
+        with _open_custom_entry(host, 443, entry, cfg.get("custom_type", "socks5").lower(), timeout) as sock:
             sock.settimeout(timeout)
             with context.wrap_socket(sock, server_hostname=host) as conn.sock:
                 conn.request("GET", "/")
                 with conn.getresponse() as response:
                     if response.status == 200:
-                        return str(ipaddress.ip_address(response.read(64).decode("ascii").strip()))
+                        ip = str(ipaddress.ip_address(response.read(64).decode("ascii").strip()))
+                        egress_router.note(egress_router.custom_route(proxy_label(entry)), True,
+                                           (time.monotonic() - started) * 1000.0)
+                        return ip
     except (OSError, HTTPException, ValueError):
         pass
     finally:
         conn.close()
+    egress_router.note(egress_router.custom_route(proxy_label(entry)), False,
+                       (time.monotonic() - started) * 1000.0)
     return ""
 
 
+def check_custom_proxy_pool(raw: str, list_type: str = "socks5", timeout: float = 4.0,
+                            max_nodes: int = 50) -> list[dict]:
+    """Test proxy list nodes (TCP/proxy handshake only) and record their health scores.
+
+    Dead nodes are penalised so the router skips them; if the currently selected node is dead
+    and a healthy one exists, the list index moves to the best working node.
+    """
+    entries = parse_proxy_entries(raw)
+    if not entries:
+        return []
+    results: list[dict] = []
+    started_all = time.monotonic()
+    for idx, entry in enumerate(entries[:max_nodes]):
+        route = egress_router.custom_route(proxy_label(entry))
+        t0 = time.monotonic()
+        ok = False
+        err = ""
+        try:
+            sock = _open_custom_entry("api64.ipify.org", 443, entry, list_type, timeout=timeout)
+            ok = True
+            try:
+                sock.close()
+            except Exception:
+                pass
+        except Exception as exc:
+            err = str(exc)[:160]
+        ms = (time.monotonic() - t0) * 1000.0
+        egress_router.note(route, ok, ms)
+        results.append({"index": idx, "label": proxy_label(entry), "ok": ok,
+                        "latency_ms": round(ms, 1), "error": err if not ok else ""})
+    # Pick the best healthy node if the current one is unusable.
+    if len(entries) > 1:
+        current = _current_index(len(entries))
+        cur_entry = entries[current]
+        cur_route = egress_router.custom_route(proxy_label(cur_entry))
+        healthy = [r for r in results if r["ok"]]
+        if healthy and (egress_router.penalized(cur_route) or not any(r["index"] == current and r["ok"] for r in results)):
+            healthy.sort(key=lambda r: (-egress_router.score(egress_router.custom_route(r["label"])),
+                                        r["latency_ms"], r["index"]))
+            best_idx = int(healthy[0]["index"])
+            if best_idx != current:
+                try:
+                    ensure_dirs()
+                    idx_file = _proxy_index_file()
+                    idx_file.parent.mkdir(parents=True, exist_ok=True)
+                    idx_file.write_text(str(best_idx), encoding="utf-8")
+                except Exception:
+                    pass
+    egress_router.note("custom-pool-check", bool(results and any(r["ok"] for r in results)),
+                       (time.monotonic() - started_all) * 1000.0)
+    return results
+
+
+def _strict_proxy() -> bool:
+    return os.environ.get("OUC_STRICT_PROXY") == "1" or (LANE_DIR / "strict_proxy.flag").is_file()
+
+
+def _custom_candidates(entries: list[dict]) -> list[int]:
+    """Indices in health order; ties keep the current node first, then list order."""
+    if not entries:
+        return []
+    current = _current_index(len(entries)) % len(entries)
+    labels = [proxy_label(e) for e in entries]
+    if not egress_router.health_enabled() or len(entries) == 1:
+        return list(range(len(entries)))
+    ranked = egress_router.rank([egress_router.custom_route(lb) for lb in labels])
+    order: list[int] = []
+    for route in ranked:
+        try:
+            order.append(labels.index(route.split("custom:", 1)[1]))
+        except (ValueError, IndexError):
+            continue
+    # Ensure every index is present even if labels collided.
+    for i in range(len(entries)):
+        if i not in order:
+            order.append(i)
+    # Prefer the current node among equally scored ones (already stable via rank, but be explicit).
+    if current in order:
+        cur_score = egress_router.score(egress_router.custom_route(labels[current]))
+        if not order or egress_router.score(egress_router.custom_route(labels[order[0]])) <= cur_score:
+            order.remove(current)
+            order.insert(0, current)
+    return order
+
+
 def open_multi_egress_upstream(host: str, port: int, warp_fallback_fn) -> socket.socket:
-    """Route an outbound connection according to the active egress mode with auto-healing and failover."""
+    """Route an outbound connection according to the active egress mode with auto-healing and failover.
+
+    Every attempt is scored in egress_router (success/failure/latency).  Failed nodes are skipped
+    in favour of healthier ones, and a whole attempt spends at most `egress_fallback_seconds`
+    before falling back, so OpenCode isn't left waiting minutes on dead proxies.
+    """
     cfg = get_egress_config()
     mode = cfg.get("mode", "warp")
+    fallback_budget = egress_router.fallback_seconds()
 
     if mode == "tor":
+        started = time.monotonic()
+        deadline = started + max(fallback_budget, 10.0)
         target = get_active_tor_target()
         if not target:
             ok, msg = start_portable_tor()
             if not ok:
-                if warp_fallback_fn and not (os.environ.get("OUC_STRICT_PROXY") == "1" or (LANE_DIR / "strict_proxy.flag").is_file()):
+                egress_router.note(egress_router.tor_route(), False, (time.monotonic() - started) * 1000.0)
+                if warp_fallback_fn and not _strict_proxy():
                     return warp_fallback_fn(host, port)
                 raise ConnectionError(f"Could not connect via Tor: {msg}")
             target = get_active_tor_target() or ("127.0.0.1", 9050)
         try:
-            return open_socks5_tunnel(host, port, socks_host=target[0], socks_port=target[1], timeout=10.0)
+            remaining = max(1.0, min(10.0, deadline - time.monotonic()))
+            sock = open_socks5_tunnel(host, port, socks_host=target[0], socks_port=target[1], timeout=remaining)
+            egress_router.note(egress_router.tor_route(), True, (time.monotonic() - started) * 1000.0)
+            return sock
         except Exception:
-            if warp_fallback_fn and not (os.environ.get("OUC_STRICT_PROXY") == "1" or (LANE_DIR / "strict_proxy.flag").is_file()):
+            egress_router.note(egress_router.tor_route(), False, (time.monotonic() - started) * 1000.0)
+            if warp_fallback_fn and not _strict_proxy():
                 return warp_fallback_fn(host, port)
             raise
 
     if mode == "custom":
         list_type = cfg.get("custom_type", "socks5").lower()
-        tot = len(parse_proxy_entries(str(cfg.get("custom_proxy", "127.0.0.1:10808"))))
-        # A long list isn't walked in full on one connection: up to 10 tries, then the
-        # error, so OpenCode isn't left waiting minutes.
-        tries = max(1, min(tot, 10))
+        entries = parse_proxy_entries(str(cfg.get("custom_proxy", "127.0.0.1:10808")))
+        order = _custom_candidates(entries)
+        # A long list isn't walked in full on one connection: up to 10 tries and at most
+        # the fallback budget, so OpenCode isn't left waiting minutes.
+        order = order[:min(len(order), 10)]
+        if len(order) == 1 and egress_router.health_enabled():
+            # A single-node pool still gets its health tracked; no extra attempts are made.
+            pass
+        deadline = time.monotonic() + max(0.5, fallback_budget)
         last_err = None
-
-        for _ in range(tries):
-            entry, idx, tot = get_current_custom_entry()
+        tried = 0
+        current_index = order[0] if order else 0
+        for idx in order:
+            remaining = deadline - time.monotonic()
+            if tried and remaining <= 0.05:
+                break
+            entry = entries[idx]
+            route = egress_router.custom_route(proxy_label(entry))
+            if tried and egress_router.health_enabled() and egress_router.penalized(route):
+                continue
+            tried += 1
+            attempt_timeout = max(0.5, min(8.0 if list_type == "http" else 4.0, max(0.5, remaining)))
+            t0 = time.monotonic()
             try:
-                return _open_custom_entry(host, port, entry, list_type)
+                sock = _open_custom_entry(host, port, entry, list_type, timeout=attempt_timeout)
+                egress_router.note(route, True, (time.monotonic() - t0) * 1000.0)
+                current_index = idx
+                try:
+                    if idx != _current_index(len(entries)):
+                        idx_file = _proxy_index_file()
+                        idx_file.parent.mkdir(parents=True, exist_ok=True)
+                        idx_file.write_text(str(idx), encoding="utf-8")
+                except Exception:
+                    pass
+                return sock
             except Exception as exc:
                 last_err = exc
-            # If current node failed and we have more nodes, advance pool to next node
-            if tot > 1:
-                rotate_custom_proxy()
-
-        if warp_fallback_fn and not (os.environ.get("OUC_STRICT_PROXY") == "1" or (LANE_DIR / "strict_proxy.flag").is_file()):
+                egress_router.note(route, False, (time.monotonic() - t0) * 1000.0)
+                # Remember the next candidate as the active node (keeps the old rotation behavior).
+                if len(entries) > 1:
+                    try:
+                        nxt = order[(order.index(idx) + 1) % len(order)] if idx in order else idx
+                        idx_file = _proxy_index_file()
+                        idx_file.parent.mkdir(parents=True, exist_ok=True)
+                        idx_file.write_text(str(nxt), encoding="utf-8")
+                    except Exception:
+                        pass
+        if warp_fallback_fn and not _strict_proxy():
             try:
                 return warp_fallback_fn(host, port)
             except Exception:
@@ -394,7 +554,26 @@ def open_multi_egress_upstream(host: str, port: int, warp_fallback_fn) -> socket
         # A VPN app the user has (Norton, Proton VPN, ...): bind to its adapter. No fallback here: if the VPN
         # is off, the caller decides (OpenCode must never go out with the user's own IP).
         from vpn_detect import open_via_vpn
-        return open_via_vpn(host, port, str(cfg.get("vpn_id") or ""))
+        try:
+            vpn_id = str(cfg.get("vpn_id") or "")
+            t0 = time.monotonic()
+            sock = open_via_vpn(host, port, vpn_id)
+            egress_router.note(egress_router.vpn_route(vpn_id), True, (time.monotonic() - t0) * 1000.0)
+            return sock
+        except Exception:
+            try:
+                egress_router.note(egress_router.vpn_route(str(cfg.get("vpn_id") or "")), False)
+            except Exception:
+                pass
+            raise
 
-    # Default: Cloudflare WARP IPv6 socket binding
-    return warp_fallback_fn(host, port)
+    # Default: Cloudflare WARP IPv6 socket binding (or a clean WARP endpoint in "clean" mode)
+    t0 = time.monotonic()
+    route_key = egress_router.clean_route() if mode == "clean" else egress_router.warp_route()
+    try:
+        sock = warp_fallback_fn(host, port)
+        egress_router.note(route_key, True, (time.monotonic() - t0) * 1000.0)
+        return sock
+    except Exception:
+        egress_router.note(route_key, False, (time.monotonic() - t0) * 1000.0)
+        raise

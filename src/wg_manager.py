@@ -386,7 +386,14 @@ def ensure_running(download_if_missing: bool = False) -> tuple[bool, str]:
         RUN_CONF.write_text(f"WGConfig = {conf_path}\n\n[Socks5]\nBindAddress = 127.0.0.1:{SOCKS_PORT}\n",
                             encoding="utf-8")
         LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
-        try:
+        try:  # rotate the wireproxy output so it never grows without bound
+            if LOG_FILE.is_file() and LOG_FILE.stat().st_size > 1_048_576:
+                bak = LOG_FILE.with_name(LOG_FILE.name + ".1")
+                try:
+                    bak.unlink(missing_ok=True)
+                    os.replace(LOG_FILE, bak)
+                except OSError:
+                    pass
             log = open(LOG_FILE, "ab")
             flags = (CREATE_NO_WINDOW | DETACHED_PROCESS) if IS_WINDOWS else 0
             proc = subprocess.Popen([str(exe), "-c", str(RUN_CONF)], stdout=log, stderr=log,

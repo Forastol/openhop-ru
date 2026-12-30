@@ -13,6 +13,9 @@ from ouc_common import (
     apply_warp_mode,
     current_warp_scope,
     ensure_warp_protocol,
+    get_warp_protocol,
+    preferred_warp_protocol,
+    protocol_fallback_allowed,
     KEEPER_LOG_FILE,
     MUTEX_KEEPER,
     SERVICE_PROXY_PORT,
@@ -100,6 +103,21 @@ def _desktop_brand_loop() -> None:
         except Exception as exc:
             append_log(KEEPER_LOG_FILE, f"plugin for OpenCode error: {exc}")
         time.sleep(120)
+
+
+def _cleanup_loop() -> None:
+    """Housekeeping while the keeper runs: orphaned temp folders, old logs, stale downloads."""
+    time.sleep(90)
+    while True:
+        try:
+            import cleanup
+            cleanup.run_all()
+        except Exception as exc:
+            try:
+                append_log(KEEPER_LOG_FILE, f"cleanup error: {exc}")
+            except Exception:
+                pass
+        time.sleep(6 * 3600)
 
 
 def _extras_helper() -> None:
@@ -225,6 +243,45 @@ def keep_warp_up(warp_bin: str) -> None:
         append_log(KEEPER_LOG_FILE, f"WARP didn't connect after {_repair['fails']} tries — leaving it alone for {gap}s")
 
 
+def _try_protocol_fallback(warp_bin: str, scope: str) -> bool:
+    """The preferred WARP protocol didn't connect: try the alternate protocol once, briefly."""
+    if is_keeper_paused():
+        return False
+    try:
+        if not protocol_fallback_allowed():
+            return False
+        pref = preferred_warp_protocol(scope)
+        current = (get_warp_protocol(warp_bin=warp_bin) or pref).lower().strip()
+        alt = "wireguard" if current != "wireguard" else "masque"
+        if alt == current:
+            return False
+        append_log(KEEPER_LOG_FILE, f"WARP {current or pref} didn't connect — trying {alt} instead")
+        started = time.time()
+        ensure_warp_protocol(alt, warp_bin=warp_bin)
+        apply_warp_mode(scope, warp_bin=warp_bin, protocol=alt)
+        run_warp(["connect"], warp_bin=warp_bin)
+        connected = False
+        for _ in range(6):
+            time.sleep(0.8)
+            if is_keeper_paused():
+                return False
+            connected, _, _ = warp_status(warp_bin)
+            if connected:
+                break
+        try:
+            import egress_router
+            egress_router.note(egress_router.warp_route(), bool(connected),
+                               (time.time() - started) * 1000.0)
+        except Exception:
+            pass
+        if connected:
+            append_log(KEEPER_LOG_FILE, f"WARP connected using fallback protocol {alt}")
+        return bool(connected)
+    except Exception as exc:
+        append_log(KEEPER_LOG_FILE, f"WARP protocol fallback error: {exc}")
+        return False
+
+
 def ensure_connected(warp_bin: str | None = None) -> bool:
     """Verify WARP connection based on active scope (isolated proxy or full TUN)."""
     if not warp_bin:
@@ -298,6 +355,8 @@ def ensure_connected(warp_bin: str | None = None) -> bool:
             time.sleep(3)
             connected, _, _ = warp_status(warp_bin)
 
+        if not connected:
+            connected = _try_protocol_fallback(warp_bin, "isolated")
         return connected
 
     # Full System TUN mode (only when scope is explicitly set to full TUN)
@@ -336,6 +395,8 @@ def ensure_connected(warp_bin: str | None = None) -> bool:
         time.sleep(4)
         connected, _, _ = warp_status(warp_bin)
 
+    if not connected:
+        connected = _try_protocol_fallback(warp_bin, "tun")
     return connected
 
 
@@ -371,6 +432,20 @@ def main() -> int:
     if mutex is None:
         return 0
 
+    # When the keeper stops (Windows logoff/shutdown, stop button, normal exit), remove our
+    # local proxy from OpenCode's service.json so OpenCode never gets ECONNREFUSED without us.
+    try:
+        import service_wiring
+        service_wiring.install_session_end_cleanup(
+            SERVICE_PROXY_PORT,
+            log_file=KEEPER_LOG_FILE,
+            register_atexit=True,
+            install_console_handler=True,
+            register_signals=True,
+        )
+    except Exception as exc:
+        append_log(KEEPER_LOG_FILE, f"session cleanup setup error: {exc}")
+
     warp_bin = find_warp_cli()
     append_log(KEEPER_LOG_FILE, f"keeper up (tick={TICK_SECONDS}s, warp={'found' if warp_bin else 'none'})")
     _heartbeat()
@@ -381,6 +456,7 @@ def main() -> int:
     threading.Thread(target=_proxy_watchdog, daemon=True).start()
     threading.Thread(target=_desktop_brand_loop, daemon=True).start()
     threading.Thread(target=_extras_helper, daemon=True).start()
+    threading.Thread(target=_cleanup_loop, daemon=True).start()
     threading.Thread(target=_wireguard_loop, daemon=True).start()
     watching = False   # started in the loop, once WARP is there
     for _ in range(40):

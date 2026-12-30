@@ -28,16 +28,22 @@ import sys
 import time
 from pathlib import Path
 
-from ouc_common import GUARD_DIR, L, SERVICE_PROXY_PORT, find_opencode_cli, free_limit_wait, is_free_limit, opencode_db_path
+from ouc_common import (
+    GUARD_DIR, L, SERVICE_PROXY_PORT, find_opencode_cli, free_limit_wait, is_free_limit,
+    next_free_reset, normalize_v6_64, opencode_db_path,
+)
 
 STATE_FILE = GUARD_DIR / "ip_probe.json"
 PROBE_DIR = GUARD_DIR / "ip-test"          # the test chat's folder (nothing is written there)
 LOG_FILE = GUARD_DIR / "ip_probe.log"      # what the last 'opencode run' printed
 TITLE = "openhop · IP test"
 MESSAGE = "hola (openhop IP test: reply only with ok)"
-WAIT_SECONDS = 45          # longest wait for the answer or the limit error
+WAIT_SECONDS = 18          # longest wait for the answer or the limit error
+POLL_SECONDS = 0.15        # how often the database is checked while the probe runs
+EXIT_GRACE_SECONDS = 0.6   # after the CLI exits, give the database a moment to show the row
 MAX_MESSAGES = 40          # then a new test chat, so it never grows big
 SAME_BACK_SECONDS = 5      # two IPs with "back at" times this close = the chat's own limit, not the IP's
+SPENT_MAX = 400            # remembered used-up addresses (prefixes) in the local cache
 
 WORKS, SPENT, UNKNOWN = "works", "spent", "unknown"
 
@@ -69,6 +75,66 @@ def last_back_at() -> float:
         return float((_load().get("last_spent") or {}).get("back_at") or 0)
     except (TypeError, ValueError):
         return 0.0
+
+
+def _addr_key(ip: str) -> str:
+    """Cache key for an address: the /64 for IPv6 (WARP), the exact address otherwise."""
+    s = str(ip or "").strip()
+    if ":" in s:
+        try:
+            prefix = normalize_v6_64(s)
+            if prefix:
+                return prefix
+        except Exception:
+            pass
+    return s
+
+
+def _remember_spent(ip: str, back_at: float) -> None:
+    """Remember a used-up address (prefix) and when its free messages come back, so openhop doesn't probe it
+    again until then. back_at=0 means unknown -> the next daily reset."""
+    key = _addr_key(ip)
+    if not key:
+        return
+    now = time.time()
+    st = _load()
+    spent = {}
+    for k, v in (st.get("spent") or {}).items():
+        try:
+            if float(v or 0) > now:
+                spent[str(k)] = float(v)
+        except (TypeError, ValueError):
+            continue
+    try:
+        back = float(back_at or 0)
+    except (TypeError, ValueError):
+        back = 0.0
+    if not back:
+        back = float(next_free_reset(now))
+    spent.pop(key, None)
+    if back > now:
+        spent[key] = back
+    if len(spent) > SPENT_MAX:
+        spent = dict(sorted(spent.items(), key=lambda kv: kv[1])[-SPENT_MAX:])
+    st["spent"] = spent
+    _save(st)
+
+
+def spent_back_at(ip: str) -> float:
+    """When this (cached) used-up address gets its free messages back, or 0 if it isn't known to be spent."""
+    key = _addr_key(ip)
+    if not key:
+        return 0.0
+    try:
+        until = float((_load().get("spent") or {}).get(key) or 0)
+    except (AttributeError, TypeError, ValueError):
+        return 0.0
+    return until if until > time.time() else 0.0
+
+
+def is_spent(ip: str) -> bool:
+    """True while a previously tested address is still known to be used up."""
+    return spent_back_at(ip) > 0.0
 
 
 def _env() -> dict:
@@ -142,6 +208,24 @@ def check_ip(model: str, ip: str = "", wait: float = WAIT_SECONDS) -> tuple[str,
     """Send the test message through the new IP. Returns (WORKS | SPENT | UNKNOWN, plain-words note)."""
     if not model:
         return UNKNOWN, L("no model to test with", "no model to test with", "нет модели для проверки")
+    started_at = time.time()
+    cached_until = spent_back_at(ip) if ip else 0.0
+    if cached_until:
+        # Already known to be used up (and not back yet): skip the message and its wait entirely.
+        st = _load()
+        st["last_spent"] = {"ip": ip, "back_at": cached_until}
+        _save(st)
+        if ip:
+            try:
+                import ip_quality
+                ip_quality.record(ip, ok=None, verdict=SPENT)
+            except Exception:
+                pass
+        when = time.strftime("%H:%M", time.localtime(cached_until)) if cached_until else ""
+        back = L(f" (back around {when})", f" (back around {when})", f" (вернутся примерно в {when})") if when else ""
+        return SPENT, L(f"its free messages are used up{back} (already checked)",
+                        f"its free messages are used up{back} (already checked)",
+                        f"бесплатные сообщения исчерпаны{back} (уже проверяли)")
     oc = find_opencode_cli()
     if not oc:
         return UNKNOWN, L("OpenCode CLI not found", "OpenCode CLI not found", "OpenCode CLI не найден")
@@ -184,7 +268,7 @@ def check_ip(model: str, ip: str = "", wait: float = WAIT_SECONDS) -> tuple[str,
     found, ended_at = None, 0.0
     deadline = time.time() + wait
     while time.time() < deadline:
-        time.sleep(1.0)
+        time.sleep(POLL_SECONDS)
         if not sid:
             try:
                 m = re.search(r'"sessionID"\s*:\s*"(ses_[A-Za-z0-9]+)"', LOG_FILE.read_text("utf-8", errors="replace"))
@@ -200,13 +284,20 @@ def check_ip(model: str, ip: str = "", wait: float = WAIT_SECONDS) -> tuple[str,
             break
         if proc.poll() is not None:
             ended_at = ended_at or time.time()
-            if time.time() - ended_at > 3:   # the CLI is done and nothing was stored
+            if time.time() - ended_at > EXIT_GRACE_SECONDS:   # the CLI is done and nothing was stored
                 break
     _kill(proc)
     st = {**_load(), **{k: st[k] for k in ("sid", "model", "day", "drop") if k in st}}
     st["count"] = int(st.get("count", 0) or 0) + 1
+    elapsed_ms = max(0.0, (time.time() - started_at) * 1000.0)
     if not found:
         _save(st)
+        if ip:
+            try:
+                import ip_quality
+                ip_quality.record(ip, ok=False, latency_ms=elapsed_ms, verdict=UNKNOWN)
+            except Exception:
+                pass
         try:
             tail = [ln.strip() for ln in LOG_FILE.read_text("utf-8", errors="replace").splitlines() if ln.strip()][-1:]
         except OSError:
@@ -215,6 +306,17 @@ def check_ip(model: str, ip: str = "", wait: float = WAIT_SECONDS) -> tuple[str,
                          if proc.poll() is None or not tail else tail[0][:160])
 
     verdict, back_at, note = found
+    if ip:
+        try:
+            import ip_quality
+            if verdict == WORKS:
+                ip_quality.record(ip, ok=True, latency_ms=elapsed_ms, verdict=WORKS)
+            elif verdict == SPENT:
+                ip_quality.record(ip, ok=None, latency_ms=elapsed_ms, verdict=SPENT)
+            else:
+                ip_quality.record(ip, ok=False, latency_ms=elapsed_ms, verdict=UNKNOWN)
+        except Exception:
+            pass
     if verdict == SPENT:
         last = st.get("last_spent") or {}
         if (ip and last.get("ip") and last.get("ip") != ip and back_at and last.get("back_at")
@@ -228,6 +330,8 @@ def check_ip(model: str, ip: str = "", wait: float = WAIT_SECONDS) -> tuple[str,
                               "ограничен сам тестовый чат (в следующий раз будет создан новый)")
         st["last_spent"] = {"ip": ip, "back_at": back_at}
         _save(st)
+        if ip:
+            _remember_spent(ip, back_at)
         when = time.strftime('%H:%M', time.localtime(back_at)) if back_at else ""
         back = L(f" (back around {when})", f" (back around {when})", f" (вернутся примерно в {when})") if back_at else ""
         return SPENT, L(f"its free messages are used up{back}", f"its free messages are used up{back}",

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>openhop 4.1.0 · openhop.cfd</title>
+<title>openhop 2.0 · openhop.cfd</title>
 <style>
   /* Inter (latin subset, SIL Open Font License) embedded so it works offline */
   @font-face {
@@ -1976,7 +1976,7 @@
         <path d="M41 41.5 H51 Q68.5 41.5 68.5 59 V83" fill="none" stroke="#1f2125" stroke-width="15"/>
       </svg>
       <div class="wordmark"><span>open</span><b>hop</b></div>
-      <button id="appVersion" class="ver" data-tip="checkUpdate">v4.1.0</button>
+      <button id="appVersion" class="ver" data-tip="checkUpdate">v2.0</button>
     </div>
     <div class="top-spacer"></div>
     <div class="top-right">
@@ -2160,6 +2160,48 @@
               </div>
               <label class="switch"><input type="checkbox" id="chkNewChat" checked /><span class="slider"></span></label>
             </div>
+            <div class="ctrl-row">
+              <div class="ctrl-info">
+                <div class="ctrl-title"><span data-i18n="ctl.aggressive">Aggressive mode</span> <span id="aggrTag" class="tag">…</span></div>
+                <div class="ctrl-desc" data-i18n="ctl.aggressiveDesc">Shorter pauses and faster address changes. Uses up shared addresses faster — turn it on if the search takes long.</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="chkAggressive" /><span class="slider"></span></label>
+            </div>
+            <div class="ctrl-row" data-view="advanced" data-tip="egressHealth">
+              <div class="ctrl-info">
+                <div class="ctrl-title"><span data-i18n="ctl.egressHealth">Smart route selection</span> <span id="egressHealthTag" class="tag">…</span></div>
+                <div class="ctrl-desc" data-i18n="ctl.egressHealthDesc">Scores WARP, Tor, clean endpoints and each proxy by success and speed, and switches to the healthiest one.</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <label style="font-size:11px;opacity:.75;" data-i18n="ctl.fallbackSeconds">Fallback, s</label>
+                <input type="number" id="numEgressFallback" class="input-sm" min="1" max="30" step="1" value="4" style="width:62px;" />
+                <label class="switch"><input type="checkbox" id="chkEgressHealth" checked /><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="ctrl-row" data-view="advanced" data-tip="warpFallback" data-warp-only>
+              <div class="ctrl-info">
+                <div class="ctrl-title"><span data-i18n="ctl.warpFallback">Alternate WARP protocol</span></div>
+                <div class="ctrl-desc" data-i18n="ctl.warpFallbackDesc">If MASQUE can't connect, tries WireGuard for a few seconds instead of waiting minutes (and the other way round).</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="chkWarpFallback" checked /><span class="slider"></span></label>
+            </div>
+            <div class="ctrl-row" data-view="advanced" data-tip="parallelWarp" data-warp-only>
+              <div class="ctrl-info">
+                <div class="ctrl-title"><span data-i18n="ctl.parallelWarp">Parallel WARP profiles</span> <span id="warpProfilesTag" class="tag">…</span></div>
+                <div class="ctrl-desc" data-i18n="ctl.parallelWarpDesc">Optional: keeps several WARP registrations and cycles them between hops. Leave it off if WARP works fine.</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <input type="number" id="numWarpProfiles" class="input-sm" min="2" max="4" step="1" value="2" style="width:62px;" />
+                <label class="switch"><input type="checkbox" id="chkParallelWarp" /><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="ctrl-row" data-view="advanced" data-tip="ipQuality">
+              <div class="ctrl-info">
+                <div class="ctrl-title"><span data-i18n="ctl.ipQuality">IP quality scoring</span></div>
+                <div class="ctrl-desc" data-i18n="ctl.ipQualityDesc">Records latency and stability of each address to prefer fast, reliable exits.</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="chkIpQuality" checked /><span class="slider"></span></label>
+            </div>
             <div class="ctrl-row" data-view="advanced" data-tip="autoResume">
               <div class="ctrl-info">
                 <div class="ctrl-title"><span data-i18n="ctl.resume">Auto-continue</span> <span id="autoResumeTag" class="tag ok">…</span></div>
@@ -2264,6 +2306,7 @@
               <button id="btnTorToggleService" class="btn btn-sm" data-icon="power" data-tip="torToggle" data-i18n="tor.start">Start Tor</button>
             </div>
           </div>
+          <div id="torBlockedNote" class="panel-note warn" style="display:none;"></div>
         </div>
 
         <div id="panelCustom" class="mode-subpanel" style="display:none;">
@@ -2277,9 +2320,11 @@
           <div class="subpanel-row">
             <button id="btnSaveCustomProxy" class="btn btn-sm btn-primary" data-icon="check" data-tip="customSave" data-i18n="custom.save">Use these proxies</button>
             <button id="btnImportProxyList" class="btn btn-sm" data-icon="file" data-tip="customImport" data-i18n="custom.import">Import list (.txt)</button>
+            <button id="btnCheckCustomProxies" class="btn btn-sm" data-icon="activity" data-tip="customCheck" data-i18n="custom.check">Check proxies</button>
             <button id="btnRotateCustomProxy" class="btn btn-sm" data-icon="shuffle" data-tip="customNext" data-i18n="custom.next">Next proxy</button>
           </div>
           <div id="customPoolStatus" class="panel-note"></div>
+          <div id="customCheckStatus" class="panel-note"></div>
         </div>
 
         <div id="panelVpn" class="mode-subpanel" style="display:none;">
@@ -2386,6 +2431,10 @@
             <button id="btnUninstall" class="btn btn-xs btn-ghost" data-icon="trash" data-tip="uninstall" data-i18n="btn.uninstall">Uninstall</button>
           </div>
         </div>
+        <div class="tool-group" style="grid-column:1/-1;border-top:1px solid var(--line);border-left:0;">
+          <h2 class="label" data-i18n="sec.quality">Route health &amp; IP quality</h2>
+          <div id="qualityBox" class="panel-note" style="white-space:pre-line;"></div>
+        </div>
       </section>
 
       <!-- 7. The openhop app itself: tray, notifications, startup (advanced) -->
@@ -2444,13 +2493,6 @@
               <div class="ctrl-desc" data-i18n="app.pluginDesc">A bar above the message box with your IP, and chats that carry on by themselves after the limit.</div>
             </div>
             <label class="switch"><input type="checkbox" id="chkPlugin" /><span class="slider"></span></label>
-          </div>
-          <div class="ctrl-row" data-tip="desktopBrand">
-            <div class="ctrl-info">
-              <div class="ctrl-title"><span data-i18n="app.brand">Show openhop.cfd in OpenCode</span></div>
-              <div class="ctrl-desc" data-i18n="app.brandDesc">openhop.cfd shows on OpenCode's start screen.</div>
-            </div>
-            <label class="switch"><input type="checkbox" id="chkDesktopBrand" /><span class="slider"></span></label>
           </div>
           <div class="ctrl-row" data-tip="hideBanner">
             <div class="ctrl-info">
@@ -2743,7 +2785,7 @@
      ====================================================================== */
   const STRINGS = {
     en: {
-      "app.version": "v4.1.0",
+      "app.version": "v2.0",
       "view.simple": "Simple",
       "view.advanced": "Advanced",
       "view.ranking": "Ranking",
@@ -2906,12 +2948,24 @@
       "inc.used1": "1 was already used up",
       "inc.checking": "checking it",
       "inc.tor": "Tor is next",
-      "inc.keep": "Keep looking",
-      "inc.stop": "Stop and tell me when it's back",
+      "inc.keep": "Search more actively",
+      "inc.stop": "Stop search",
       "inc.back": "The limit ends around {back}",
       "inc.proxy": "Retrying through your proxy · {time} so far",
       "inc.proxyPaused": "Automatic reconnect paused until {at}",
       "inc.paused": "Trying again by itself at {at} (in {mins} min)",
+      "inc.stIp": "IP {ip}",
+      "inc.stRotating": "switching address",
+      "inc.stConnected": "new address received",
+      "inc.stProbing": "checking it",
+      "inc.stWorks": "it works",
+      "inc.stSpent": "already used up",
+      "inc.stUnknown": "no answer",
+      "inc.stFailed": "couldn't switch",
+      "inc.stPaused": "paused",
+      "inc.stStopped": "stopped",
+      "inc.stPacing": "spacing out addresses",
+      "inc.stResuming": "resuming",
       "sev.bad": "Problem",
       "sev.warn": "Warning",
       "fix.default": "Fix it",
@@ -2982,6 +3036,7 @@
       "sec.conn": "Connection type",
       "sec.troubleshoot": "Troubleshoot",
       "sec.setup": "Setup",
+      "sec.quality": "Route health & IP quality",
 
       "ctl.keeper": "Background protection",
       "ctl.keeperDesc": "Keeps OpenCode connected, even with this window closed.",
@@ -2993,6 +3048,17 @@
       "ctl.autoTorDesc": "If every WARP address is used up, uses Tor until the daily reset, then goes back.",
       "ctl.turbo": "Turbo",
       "ctl.turboDesc": "When someone uses up an IP, everyone else skips it.",
+      "ctl.aggressive": "Aggressive mode",
+      "ctl.aggressiveDesc": "Shorter pauses and faster address changes. Uses up shared addresses faster — turn it on if the search takes long.",
+      "ctl.egressHealth": "Smart route selection",
+      "ctl.egressHealthDesc": "Scores WARP, Tor, clean endpoints and each proxy by success and speed, and falls back to the healthiest one.",
+      "ctl.fallbackSeconds": "Fallback, s",
+      "ctl.warpFallback": "Alternate WARP protocol",
+      "ctl.warpFallbackDesc": "If MASQUE can't connect, tries WireGuard for a few seconds instead of waiting minutes (and the other way round).",
+      "ctl.parallelWarp": "Parallel WARP profiles",
+      "ctl.parallelWarpDesc": "Optional: keeps several WARP registrations and cycles them between hops. Leave it off if WARP works fine.",
+      "ctl.ipQuality": "IP quality scoring",
+      "ctl.ipQualityDesc": "Records latency and stability of each address to prefer fast, reliable exits.",
       "tb.new": "New",
       "tb.skipped": "Skipped today",
       "tb.ips": "used-up IPs",
@@ -3039,8 +3105,6 @@
       "app.nUpdatesDesc": "A popup when a new version is out, and when openhop has just updated and checked itself.",
       "app.plugin": "openhop inside OpenCode",
       "app.pluginDesc": "A bar above the message box with your IP, and chats that carry on by themselves after the limit.",
-      "app.brand": "Show openhop.cfd in OpenCode",
-      "app.brandDesc": "openhop.cfd shows on OpenCode's start screen.",
       "app.trayOn": "In the tray",
       "app.trayOff": "No tray icon",
       "app.trayOffMsg": "The tray icon isn't running, so these settings can't be used now.",
@@ -3208,6 +3272,21 @@
       "tor.detecting": "Looking for Tor…",
       "tor.active": "Tor is running at {target}",
       "tor.inactive": "Tor isn't running (ports 9050 / 9150 closed)",
+      "tor.blocked": "Tor is blocked on this network",
+      "tor.blockedMsg": "Tor can't finish connecting. It may be blocked on this network — try Tor Browser or another connection type.",
+      "quality.empty": "No connection stats yet. They appear after a few hops or proxy checks.",
+      "quality.routes": "Routes:",
+      "quality.route": "{route}: {score}/100 · ok {ok} · fail {fail} · {ms} ms{extra}",
+      "quality.penalized": "(cooling down)",
+      "quality.poolCheck": "Proxy check",
+      "quality.clean": "Clean endpoint",
+      "quality.custom": "Proxy",
+      "quality.vpn": "VPN",
+      "quality.warp": "WARP",
+      "quality.tor": "Tor",
+      "quality.ips": "IP quality:",
+      "quality.ip": "{ip}: {score}/100 · {ms} ms · ok {ok} · fail {fail}",
+      "quality.profiles": "WARP profiles: using #{current}/{count}, saved {saved}",
       "tor.newIp": "New Tor IP",
       "tor.start": "Start Tor",
       "tor.stop": "Stop Tor",
@@ -3223,6 +3302,11 @@
       "custom.busyNext": "Switching…",
       "custom.pool": "{n} proxies in the list · using {node}",
       "custom.single": "One proxy. Paste several (one per line) or import a list to switch between them automatically.",
+      "custom.check": "Check proxies",
+      "custom.checkBusy": "Checking…",
+      "custom.checkRunning": "Checking proxies… this can take a few seconds.",
+      "custom.checkDone": "Checked {total} proxies: {ok} working.",
+      "custom.checkError": "Proxy check failed: {msg}",
       "custom.guard": "Reconnect at the free limit",
       "custom.guardDesc": "Reconnects through your proxy. With a list, openhop tries the next entry.",
       "custom.try.connecting": "Opening a fresh connection · {at}",
@@ -3416,7 +3500,7 @@
       "tip.newChat": ["New chat at the limit", "Since mid-November OpenCode counts the free limit per chat: a chat that hit it stays blocked even on a new IP, while a new chat works. So openhop opens a new chat in the same folder, with the same model, and gives it a summary of the old one (what you asked, what was done, the last steps). It carries on by itself.", "The old chat stays as it was. The new one has the same name with \u201c(continued)\u201d and shows up in OpenCode's chat list. Turn this off to only get a new IP, like before."],
       "tip.night": ["Night mode", "Leave your chats working and go to sleep. The screen can turn off, the PC doesn't. It ends by itself 5 minutes after the last chat finishes.", "On a laptop, leave it plugged in and open."],
       "tip.turbo": ["openhop Turbo", "When someone hits the free limit on an IP, openhop skips that IP for everyone else. The list empties every day.", "Only the WARP, Tor or VPN address is shared, as a code that changes every day. Never your own IP."],
-      "tip.autoTor": ["Switch to Tor by itself", "Some days other people have already used up the free messages on almost every WARP address. Then, instead of waiting, openhop switches to Tor (different addresses, a bit slower) and continues your chat. After the daily reset it goes back to WARP. If you pick Tor yourself, openhop never switches you back.", "If Tor isn't on this PC yet, openhop downloads it (about 15 MB) in the background after 5 used-up WARP addresses. It switches after 15 in a row and returns after the next reset (~01:05 UTC)."],
+      "tip.autoTor": ["Switch to Tor by itself", "Some days other people have already used up the free messages on almost every WARP address. Then, instead of waiting, openhop switches to Tor (different addresses, a bit slower) and continues your chat. After the daily reset it goes back to WARP. If you pick Tor yourself, openhop never switches you back.", "If Tor isn't on this PC yet, openhop downloads it (about 15 MB) in the background after 2 used-up WARP addresses. It switches after 6 in a row and returns after the next reset (~01:05 UTC)."],
       "tip.svc": ["Protect the Desktop app", "Makes the normal OpenCode Desktop app use the protected connection automatically.", "Sets HTTPS_PROXY=127.0.0.1:41987 in OpenCode's service.json."],
       "tip.trayTag": ["Tray icon", "Whether openhop's icon is running next to the clock. The tray shows the popups and lets the window hide instead of closing."],
       "tip.testNotify": ["Test notification", "Shows a sample popup in the bottom-right corner, so you can see what openhop's alerts look like."],
@@ -3426,7 +3510,6 @@
       "tip.notifyProblems": ["Problem alerts", "A popup when OpenCode can't connect or protection stops. The same problem is shown at most once every 10 minutes."],
       "tip.notifyHops": ["New IP alerts", "A popup each time openhop gets you a new IP after you hit the free limit."],
       "tip.ocPlugin": ["openhop inside OpenCode", "Shows your protection and a New IP button above OpenCode's message box. Right-click a chat to edit its project. When the free limit cuts a chat, it waits for a new IP and carries on, with nothing written in it. OpenCode asks you to allow it the first time.", "A plugin in ~/.config/opencode/plugins/openhop, for OpenCode 2.6 and later."],
-      "tip.desktopBrand": ["openhop.cfd in OpenCode", "Shows openhop.cfd on OpenCode's start screen. Only the look changes.", "OpenCode 2.6 and later: drawn by the plugin over OpenCode's word. Before: a style block in OpenCode Desktop's app.asar, added while it's closed; the original is kept in %LOCALAPPDATA%\\openhop\\desktop_backup."],
       "tip.notifyUpdates": ["Update alerts", "A popup when a new version of openhop has been downloaded and is ready to install, and when an update has just been installed and checked."],
       "tip.shareUsage": ["Anonymous usage numbers", "Once a day openhop sends openhop.cfd a few counts of the day before: new IPs, how many of them were already used up, limits, 'continue' and how many free messages, per hour. With them we can see how many IPs people really need and keep the free addresses working for everyone.", "Sent: UTC day, version, a random id made on this PC (the site keeps only a weekly-salted hash), counts per UTC hour, the mode. Never an address, chat, message text or file name. File: guard/usage_days.json. Setting share_usage."],
       "tip.autoUpdate": ["Automatic updates are disabled", "This Russian build never checks openhop.cfd in the background, never downloads the original author's exe and never replaces the localized openhop.exe. To get a newer version, download it manually from openhop.cfd."],
@@ -3458,6 +3541,11 @@
       "tip.proxyType": ["Proxy type", "SOCKS5 or HTTP: use whichever your proxy app offers."],
       "tip.customSave": ["Use these proxies", "Saves the list and sends OpenCode through it. Proxies with a user and password work too."],
       "tip.customImport": ["Import list", "Pick the .txt your proxy provider gives you (one proxy per line). openhop moves to the next one every time the free limit comes."],
+      "tip.egressHealth": ["Smart route selection", "Scores WARP, Tor, clean entry points and your proxies by success and speed using real connection results. If a route keeps failing, openhop falls back to the healthiest one sooner."],
+      "tip.warpFallback": ["Alternate WARP protocol", "When the preferred WARP protocol (MASQUE in proxy mode, WireGuard in full mode) can't connect, openhop tries the other one for a few seconds instead of waiting minutes. The working one is remembered for a while.", "warp-cli tunnel protocol set ..."],
+      "tip.parallelWarp": ["Parallel WARP profiles", "Optional and off by default: keeps several WARP registrations and cycles between them when getting a new IP, so one used-up profile doesn't slow down the next hop. Leave it off if WARP already works fine."],
+      "tip.ipQuality": ["IP quality scoring", "Records how fast and stable each address was during the hidden test chat. Low scores help openhop prefer reliable exits; it never rejects an address that simply works."],
+      "tip.customCheck": ["Check proxies", "Tests every proxy in the list, shows how many work, remembers each node's speed and reliability, and switches to the best healthy node if the current one is dead."],
       "tip.customNext": ["Next proxy", "Switches to the next proxy in your list right away."],
       "tip.cleanSelect": ["Entry point", "The address WARP connects through. Test them, then use the fastest.", "Known WARP WireGuard endpoints."],
       "tip.cleanPing": ["Test speed", "Checks every entry point at once and shows how fast each one answers."],
@@ -3647,12 +3735,24 @@
       "inc.used1": "1 ya estaba gastada",
       "inc.checking": "comprobándola",
       "inc.tor": "después prueba con Tor",
-      "inc.keep": "Seguir buscando",
-      "inc.stop": "Parar y avisarme cuando vuelva",
+      "inc.keep": "Buscar más activo",
+      "inc.stop": "Parar búsqueda",
       "inc.back": "El límite se va sobre las {back}",
       "inc.proxy": "Reintentando por tu proxy · {time} hasta ahora",
       "inc.proxyPaused": "Reconexión automática en pausa hasta las {at}",
       "inc.paused": "Lo vuelve a intentar solo a las {at} (en {mins} min)",
+      "inc.stIp": "IP {ip}",
+      "inc.stRotating": "cambiando de dirección",
+      "inc.stConnected": "nueva dirección recibida",
+      "inc.stProbing": "comprobándola",
+      "inc.stWorks": "funciona",
+      "inc.stSpent": "ya estaba gastada",
+      "inc.stUnknown": "sin respuesta",
+      "inc.stFailed": "no se pudo cambiar",
+      "inc.stPaused": "en pausa",
+      "inc.stStopped": "parado",
+      "inc.stPacing": "espaciando direcciones",
+      "inc.stResuming": "reanudando",
       "sev.bad": "Problema",
       "sev.warn": "Aviso",
       "fix.default": "Arreglar",
@@ -3723,6 +3823,7 @@
       "sec.conn": "Tipo de conexión",
       "sec.troubleshoot": "Solucionar problemas",
       "sec.setup": "Instalación",
+      "sec.quality": "Salud de rutas y calidad de IP",
 
       "ctl.keeper": "Protección en segundo plano",
       "ctl.keeperDesc": "Mantiene OpenCode conectado, incluso con esta ventana cerrada.",
@@ -3734,6 +3835,17 @@
       "ctl.autoTorDesc": "Si todas las direcciones de WARP están gastadas, usa Tor hasta el reinicio diario y luego vuelve.",
       "ctl.turbo": "Turbo",
       "ctl.turboDesc": "Si alguien gasta una IP, los demás se la saltan.",
+      "ctl.aggressive": "Modo agresivo",
+      "ctl.aggressiveDesc": "Pausas más cortas y cambios de dirección más rápidos. Gasta las direcciones compartidas más rápido: actívalo si la búsqueda tarda.",
+      "ctl.egressHealth": "Selección inteligente de ruta",
+      "ctl.egressHealthDesc": "Puntúa WARP, Tor, los puntos de entrada limpios y cada proxy según su éxito y velocidad, y pasa al más saludable.",
+      "ctl.fallbackSeconds": "Respaldo, s",
+      "ctl.warpFallback": "Protocolo WARP alternativo",
+      "ctl.warpFallbackDesc": "Si MASQUE no conecta, prueba WireGuard unos segundos en vez de esperar minutos (y al contrario).",
+      "ctl.parallelWarp": "Perfiles WARP en paralelo",
+      "ctl.parallelWarpDesc": "Opcional: guarda varias registraciones de WARP y las alterna entre saltos. Déjalo apagado si WARP funciona bien.",
+      "ctl.ipQuality": "Calidad de las IP",
+      "ctl.ipQualityDesc": "Registra la latencia y estabilidad de cada dirección para preferir salidas rápidas y fiables.",
       "tb.new": "Nuevo",
       "tb.skipped": "Saltadas hoy",
       "tb.ips": "IPs gastadas",
@@ -3780,8 +3892,6 @@
       "app.nUpdatesDesc": "Un aviso cuando sale una versión nueva, y cuando openhop se acaba de actualizar y comprobar.",
       "app.plugin": "openhop dentro de OpenCode",
       "app.pluginDesc": "Una barra sobre la caja del mensaje con tu IP, y los chats siguen solos después del límite.",
-      "app.brand": "Mostrar openhop.cfd en OpenCode",
-      "app.brandDesc": "openhop.cfd aparece en la pantalla de inicio de OpenCode.",
       "app.trayOn": "En la bandeja",
       "app.trayOff": "Sin icono en la bandeja",
       "app.trayOffMsg": "El icono de la bandeja no está funcionando, así que ahora no se pueden usar estos ajustes.",
@@ -3949,6 +4059,21 @@
       "tor.detecting": "Buscando Tor…",
       "tor.active": "Tor funciona en {target}",
       "tor.inactive": "Tor no está en marcha (puertos 9050 / 9150 cerrados)",
+      "tor.blocked": "Tor está bloqueado en esta red",
+      "tor.blockedMsg": "Tor no termina de conectar. Puede estar bloqueado en esta red: prueba Tor Browser u otro tipo de conexión.",
+      "quality.empty": "Aún no hay estadísticas. Aparecen tras unos saltos o comprobaciones de proxies.",
+      "quality.routes": "Rutas:",
+      "quality.route": "{route}: {score}/100 · bien {ok} · fallos {fail} · {ms} ms{extra}",
+      "quality.penalized": "(en enfriamiento)",
+      "quality.poolCheck": "Comprobación de proxies",
+      "quality.clean": "Punto limpio",
+      "quality.custom": "Proxy",
+      "quality.vpn": "VPN",
+      "quality.warp": "WARP",
+      "quality.tor": "Tor",
+      "quality.ips": "Calidad de IP:",
+      "quality.ip": "{ip}: {score}/100 · {ms} ms · bien {ok} · fallos {fail}",
+      "quality.profiles": "Perfiles WARP: usando n.º {current}/{count}, guardados {saved}",
       "tor.newIp": "IP de Tor nueva",
       "tor.start": "Iniciar Tor",
       "tor.stop": "Parar Tor",
@@ -3964,6 +4089,11 @@
       "custom.busyNext": "Cambiando…",
       "custom.pool": "{n} proxies en la lista · usando {node}",
       "custom.single": "Un solo proxy. Pega varios (uno por línea) o importa una lista para ir cambiando entre ellos automáticamente.",
+      "custom.check": "Comprobar proxies",
+      "custom.checkBusy": "Comprobando…",
+      "custom.checkRunning": "Comprobando proxies… esto puede tardar unos segundos.",
+      "custom.checkDone": "Comprobados {total} proxies: {ok} funcionan.",
+      "custom.checkError": "Falló la comprobación de proxies: {msg}",
       "custom.guard": "Reconectar al llegar al límite",
       "custom.guardDesc": "Reconecta a través de tu proxy. Si tienes una lista, prueba la siguiente entrada.",
       "custom.try.connecting": "Abriendo una conexión nueva · {at}",
@@ -4155,7 +4285,7 @@
       "tip.newChat": ["Chat nuevo al llegar al límite", "Desde mediados de noviembre OpenCode cuenta el límite gratis por chat: un chat que llegó al límite sigue bloqueado aunque cambies de IP, pero un chat nuevo funciona. Así que openhop abre un chat nuevo en la misma carpeta, con el mismo modelo, y le da un resumen del anterior (lo que pediste, lo que se hizo, los últimos pasos). Sigue solo.", "El chat viejo se queda como estaba. El nuevo tiene el mismo nombre con \u201c(continued)\u201d y aparece en la lista de chats de OpenCode. Apágalo para solo cambiar de IP, como antes."],
       "tip.night": ["Modo noche", "Deja tus chats trabajando y vete a dormir. La pantalla puede apagarse, el PC no. Acaba solo 5 minutos después de que termine el último chat.", "En un portátil, déjalo enchufado y abierto."],
       "tip.turbo": ["openhop Turbo", "Cuando alguien llega al límite gratis con una IP, openhop se la salta a todos los demás. La lista se vacía cada día.", "Solo se comparte la dirección de WARP, Tor o tu VPN, como un código que cambia cada día. Nunca tu IP."],
-      "tip.autoTor": ["Cambiar a Tor solo", "Algunos días otras personas ya han gastado los mensajes gratis de casi todas las direcciones de WARP. Entonces, en vez de esperar, openhop cambia a Tor (otras direcciones, un poco más lento) y sigue tu chat. Después del reinicio diario vuelve a WARP. Si eliges Tor tú, openhop nunca te lo cambia.", "Si Tor aún no está en este PC, openhop lo descarga (unos 15 MB) en segundo plano tras 5 direcciones de WARP gastadas. Cambia tras 15 seguidas y vuelve tras el siguiente reinicio (~01:05 UTC)."],
+      "tip.autoTor": ["Cambiar a Tor solo", "Algunos días otras personas ya han gastado los mensajes gratis de casi todas las direcciones de WARP. Entonces, en vez de esperar, openhop cambia a Tor (otras direcciones, un poco más lento) y sigue tu chat. Después del reinicio diario vuelve a WARP. Si eliges Tor tú, openhop nunca te lo cambia.", "Si Tor aún no está en este PC, openhop lo descarga (unos 15 MB) en segundo plano tras 2 direcciones de WARP gastadas. Cambia tras 6 seguidas y vuelve tras el siguiente reinicio (~01:05 UTC)."],
       "tip.svc": ["Proteger la app Desktop", "Hace que la app normal de OpenCode Desktop use la conexión protegida automáticamente.", "Pone HTTPS_PROXY=127.0.0.1:41987 en el service.json de OpenCode."],
       "tip.trayTag": ["Icono de la bandeja", "Si el icono de openhop está funcionando junto al reloj. La bandeja muestra los avisos y deja que la ventana se oculte en vez de cerrarse."],
       "tip.testNotify": ["Probar aviso", "Muestra un aviso de ejemplo en la esquina de abajo a la derecha, para que veas cómo son los avisos de openhop."],
@@ -4165,7 +4295,6 @@
       "tip.notifyProblems": ["Avisos de problemas", "Un aviso cuando OpenCode no puede conectarse o la protección se para. El mismo problema se avisa como mucho una vez cada 10 minutos."],
       "tip.notifyHops": ["Avisos de IP nueva", "Un aviso cada vez que openhop te consigue una IP nueva después de llegar al límite gratis."],
       "tip.ocPlugin": ["openhop dentro de OpenCode", "Enseña tu protección y un botón de IP nueva encima de la caja del mensaje de OpenCode. Clic derecho en un chat para editar su proyecto. Si el límite gratis corta un chat, espera a la IP nueva y sigue, sin escribir nada en él. OpenCode te pide permiso la primera vez.", "Un complemento en ~/.config/opencode/plugins/openhop, para OpenCode 2.6 o posterior."],
-      "tip.desktopBrand": ["openhop.cfd en OpenCode", "Enseña openhop.cfd en la pantalla de inicio de OpenCode. Solo cambia el aspecto.", "OpenCode 2.6 o posterior: la pinta el complemento encima de la palabra de OpenCode. Antes: un bloque de estilo en el app.asar de OpenCode Desktop, que se añade con él cerrado; el original se guarda en %LOCALAPPDATA%\\openhop\\desktop_backup."],
       "tip.notifyUpdates": ["Avisos de actualizaciones", "Un aviso cuando se ha descargado una versión nueva de openhop y está lista para instalar, y cuando una actualización se acaba de instalar y comprobar."],
       "tip.shareUsage": ["Estadísticas anónimas", "Una vez al día openhop manda a openhop.cfd unos números del día anterior: IPs nuevas, cuántas ya estaban gastadas, límites, 'continue' y cuántos mensajes gratis, por horas. Con ellos vemos cuántas IPs necesita de verdad la gente y mantenemos las direcciones gratis funcionando para todos.", "Se envía: el día (UTC), la versión, un identificador al azar creado en este PC (la web solo guarda un código cifrado que cambia cada semana), números por hora (UTC) y el modo. Nunca una dirección, un chat, el texto de un mensaje ni nombres de archivo. Archivo: guard/usage_days.json. Ajuste share_usage."],
       "tip.autoUpdate": ["Actualizaciones automáticas desactivadas", "Esta compilación rusa nunca consulta openhop.cfd en segundo plano, nunca descarga el exe del autor original y nunca reemplaza el openhop.exe localizado. Para obtener una versión más nueva, descárgala manualmente de openhop.cfd."],
@@ -4197,6 +4326,11 @@
       "tip.proxyType": ["Tipo de proxy", "SOCKS5 o HTTP: usa el que ofrezca tu app de proxy."],
       "tip.customSave": ["Usar estos proxies", "Guarda la lista y hace que OpenCode salga por ella. También valen proxies con usuario y contraseña."],
       "tip.customImport": ["Importar lista", "Elige el .txt que te da tu proveedor de proxies (uno por línea). openhop pasa al siguiente cada vez que llega el límite gratis."],
+      "tip.egressHealth": ["Selección inteligente de ruta", "Puntúa WARP, Tor, los puntos de entrada limpios y tus proxies por éxito y velocidad usando resultados reales de conexión. Si una ruta falla repetidamente, openhop pasa antes a la más saludable."],
+      "tip.warpFallback": ["Protocolo WARP alternativo", "Cuando el protocolo WARP preferido (MASQUE en modo proxy, WireGuard en modo completo) no conecta, openhop prueba el otro unos segundos en vez de esperar minutos. El que funciona se recuerda un tiempo.", "warp-cli tunnel protocol set ..."],
+      "tip.parallelWarp": ["Perfiles WARP en paralelo", "Opcional y desactivado de serie: guarda varias registraciones de WARP y las alterna al conseguir una IP nueva, para que un perfil gastado no frene el siguiente salto. Déjalo apagado si WARP ya funciona bien."],
+      "tip.ipQuality": ["Calidad de las IP", "Registra lo rápida y estable que fue cada dirección durante el chat de prueba oculto. Las puntuaciones bajas ayudan a openhop a preferir salidas fiables; nunca rechaza una dirección que simplemente funciona."],
+      "tip.customCheck": ["Comprobar proxies", "Prueba todos los proxies de la lista, muestra cuántos funcionan, recuerda la velocidad y fiabilidad de cada nodo y cambia al mejor nodo sano si el actual está caído."],
       "tip.customNext": ["Siguiente proxy", "Cambia al momento al siguiente proxy de tu lista."],
       "tip.cleanSelect": ["Punto de entrada", "La dirección por la que se conecta WARP. Pruébalas y luego usa la más rápida.", "Endpoints WireGuard conocidos de WARP."],
       "tip.cleanPing": ["Medir velocidad", "Prueba todos los puntos de entrada a la vez y muestra lo rápido que responde cada uno."],
@@ -4224,7 +4358,7 @@
 
     /* Russian. Same keys as above; a missing key falls back to English. */
     ru: {
-      "app.version": "v4.1.0",
+      "app.version": "v2.0",
       "view.simple": "Простой",
       "view.advanced": "Дополнительно",
       "view.ranking": "Рейтинг",
@@ -4388,12 +4522,24 @@
       "inc.used1": "1 уже был израсходован",
       "inc.checking": "идёт проверка",
       "inc.tor": "Следующий — Tor",
-      "inc.keep": "Продолжать поиск",
-      "inc.stop": "Остановить и сообщить, когда всё заработает",
+      "inc.keep": "Искать активнее",
+      "inc.stop": "Остановить поиск",
       "inc.back": "Лимит закончится примерно в {back}",
       "inc.proxy": "Повтор через ваш прокси · прошло {time}",
       "inc.proxyPaused": "Автоматическое переподключение на паузе до {at}",
       "inc.paused": "Повтор автоматически в {at} (через {mins} мин)",
+      "inc.stIp": "IP {ip}",
+      "inc.stRotating": "меняю адрес",
+      "inc.stConnected": "новый адрес получен",
+      "inc.stProbing": "проверяю",
+      "inc.stWorks": "работает",
+      "inc.stSpent": "уже израсходован",
+      "inc.stUnknown": "нет ответа",
+      "inc.stFailed": "не удалось сменить",
+      "inc.stPaused": "пауза",
+      "inc.stStopped": "остановлено",
+      "inc.stPacing": "пауза между адресами",
+      "inc.stResuming": "продолжаю",
       "sev.bad": "Проблема",
       "sev.warn": "Предупреждение",
       "fix.default": "Исправить",
@@ -4460,6 +4606,7 @@
       "sec.conn": "Тип подключения",
       "sec.troubleshoot": "Диагностика",
       "sec.setup": "Настройка",
+      "sec.quality": "Состояние маршрутов и качество IP",
       "ctl.keeper": "Фоновая защита",
       "ctl.keeperDesc": "Поддерживает подключение OpenCode, даже когда это окно закрыто.",
       "ctl.guard": "Автопереключение при лимите",
@@ -4470,6 +4617,17 @@
       "ctl.autoTorDesc": "Если все адреса WARP израсходованы, использует Tor до суточного сброса, затем возвращается обратно.",
       "ctl.turbo": "Турбо",
       "ctl.turboDesc": "Когда кто-то исчерпывает IP, все остальные сразу его пропускают.",
+      "ctl.aggressive": "Агрессивный режим",
+      "ctl.aggressiveDesc": "Короче паузы и чаще смена адресов. Расходует общие адреса быстрее — включайте, если поиск затянулся.",
+      "ctl.egressHealth": "Умный выбор маршрута",
+      "ctl.egressHealthDesc": "Оценивает WARP, Tor, чистые точки входа и каждый прокси по успешности и скорости и переключается на самый надёжный.",
+      "ctl.fallbackSeconds": "Резерв, с",
+      "ctl.warpFallback": "Альтернативный протокол WARP",
+      "ctl.warpFallbackDesc": "Если MASQUE не подключается, несколько секунд пробует WireGuard вместо ожидания минут (и наоборот).",
+      "ctl.parallelWarp": "Параллельные профили WARP",
+      "ctl.parallelWarpDesc": "Опция: хранит несколько регистраций WARP и чередует их между переключениями. Не включайте, если WARP и так работает.",
+      "ctl.ipQuality": "Оценка качества IP",
+      "ctl.ipQualityDesc": "Запоминает задержку и стабильность каждого адреса, чтобы выбирать быстрые и надёжные выходы.",
       "tb.new": "Новое",
       "tb.skipped": "Пропущено сегодня",
       "tb.ips": "израсходованных IP",
@@ -4515,8 +4673,6 @@
       "app.nUpdatesDesc": "Уведомление о выходе новой версии, а также после обновления и проверки openhop.",
       "app.plugin": "openhop внутри OpenCode",
       "app.pluginDesc": "Панель над полем ввода с вашим IP и чаты, которые сами продолжаются после лимита.",
-      "app.brand": "Показывать openhop.cfd в OpenCode",
-      "app.brandDesc": "openhop.cfd отображается на стартовом экране OpenCode.",
       "app.trayOn": "В трее",
       "app.trayOff": "Нет значка в трее",
       "app.trayOffMsg": "Значок в трее не запущен, поэтому этими настройками сейчас нельзя пользоваться.",
@@ -4689,6 +4845,21 @@
       "tor.detecting": "Поиск Tor…",
       "tor.active": "Tor работает на {target}",
       "tor.inactive": "Tor не запущен (порты 9050 / 9150 закрыты)",
+      "tor.blocked": "Tor заблокирован в этой сети",
+      "tor.blockedMsg": "Tor не может завершить подключение. Возможно, он заблокирован в этой сети — попробуйте Tor Browser или другой тип подключения.",
+      "quality.empty": "Статистики пока нет. Она появится после нескольких переключений или проверки прокси.",
+      "quality.routes": "Маршруты:",
+      "quality.route": "{route}: {score}/100 · успешно {ok} · ошибок {fail} · {ms} мс{extra}",
+      "quality.penalized": "(на паузе)",
+      "quality.poolCheck": "Проверка прокси",
+      "quality.clean": "Чистая точка",
+      "quality.custom": "Прокси",
+      "quality.vpn": "VPN",
+      "quality.warp": "WARP",
+      "quality.tor": "Tor",
+      "quality.ips": "Качество IP:",
+      "quality.ip": "{ip}: {score}/100 · {ms} мс · успешно {ok} · ошибок {fail}",
+      "quality.profiles": "Профили WARP: используется №{current}/{count}, сохранено {saved}",
       "tor.newIp": "Новый IP Tor",
       "tor.start": "Запустить Tor",
       "tor.stop": "Остановить Tor",
@@ -4704,6 +4875,11 @@
       "custom.busyNext": "Переключение…",
       "custom.pool": "Прокси в списке: {n} · используется {node}",
       "custom.single": "Один прокси. Вставьте несколько (по одному в строке) или импортируйте список для автоматического переключения.",
+      "custom.check": "Проверить прокси",
+      "custom.checkBusy": "Проверка…",
+      "custom.checkRunning": "Проверка прокси… это может занять несколько секунд.",
+      "custom.checkDone": "Проверено прокси: {total}, работают: {ok}.",
+      "custom.checkError": "Не удалось проверить прокси: {msg}",
       "custom.guard": "Переподключаться при бесплатном лимите",
       "custom.guardDesc": "Переподключается через ваш прокси. При наличии списка openhop пробует следующую запись.",
       "custom.try.connecting": "Открывается новое подключение · {at}",
@@ -4982,7 +5158,7 @@
       "tip.autoTor": [
         "Автоматический переход на Tor",
         "В некоторые дни другие люди уже израсходовали бесплатные сообщения почти на всех адресах WARP. Тогда вместо ожидания openhop переходит на Tor (другие адреса, немного медленнее) и продолжает ваш чат. После суточного сброса он возвращается к WARP. Если вы сами выбрали Tor, openhop никогда не переключит вас обратно.",
-        "Если Tor ещё не установлен на этом ПК, openhop скачает его (около 15 МБ) в фоне после 5 израсходованных адресов WARP. Переключение происходит после 15 подряд, возврат — после следующего сброса (около 01:05 UTC)."
+        "Если Tor ещё не установлен на этом ПК, openhop скачает его (около 15 МБ) в фоне после 2 израсходованных адресов WARP. Переключение происходит после 6 подряд, возврат — после следующего сброса (около 01:05 UTC)."
       ],
       "tip.svc": [
         "Защищать приложение Desktop",
@@ -5022,11 +5198,6 @@
         "openhop внутри OpenCode",
         "Показывает защиту и кнопку «Новый IP» над полем ввода OpenCode. Правый клик на чате открывает редактирование его проекта. Когда бесплатный лимит обрывает чат, плагин ждёт новый IP и продолжает работу, ничего не записывая в чат. При первом запуске OpenCode попросит разрешить плагин.",
         "Плагин в ~/.config/opencode/plugins/openhop для OpenCode 2.6 и новее."
-      ],
-      "tip.desktopBrand": [
-        "openhop.cfd в OpenCode",
-        "Показывает openhop.cfd на стартовом экране OpenCode. Меняется только внешний вид.",
-        "OpenCode 2.6 и новее: рисуется плагином поверх надписи OpenCode. В более старых версиях: блок стилей в app.asar OpenCode Desktop, добавляется при закрытом приложении; оригинал сохраняется в %LOCALAPPDATA%\\openhop\\desktop_backup."
       ],
       "tip.notifyUpdates": [
         "Оповещения об обновлениях",
@@ -5173,6 +5344,11 @@
         "Импортировать список",
         "Выберите .txt, который даёт ваш провайдер прокси (по одному прокси в строке). openhop переключается на следующий при каждом достижении бесплатного лимита."
       ],
+      "tip.egressHealth": ["Умный выбор маршрута", "Оценивает WARP, Tor, чистые точки входа и ваши прокси по успешности и скорости на основе реальных подключений. Если маршрут постоянно сбоит, openhop быстрее переключается на самый надёжный."],
+      "tip.warpFallback": ["Альтернативный протокол WARP", "Если предпочтительный протокол WARP (MASQUE в режиме прокси, WireGuard в полном режиме) не подключается, openhop несколько секунд пробует другой вместо ожидания минут. Рабочий вариант запоминается на время.", "warp-cli tunnel protocol set ..."],
+      "tip.parallelWarp": ["Параллельные профили WARP", "Опция, по умолчанию выключена: хранит несколько регистраций WARP и чередует их при получении нового IP, чтобы израсходованный профиль не тормозил следующее переключение. Не включайте, если WARP и так работает стабильно."],
+      "tip.ipQuality": ["Оценка качества IP", "Запоминает, насколько быстрым и стабильным был каждый адрес во время скрытого тестового чата. Низкая оценка помогает openhop выбирать надёжные выходы; адрес, который просто работает, он никогда не отбрасывает."],
+      "tip.customCheck": ["Проверить прокси", "Проверяет все прокси из списка, показывает, сколько из них работают, запоминает скорость и надёжность каждого узла и переключается на лучший рабочий, если текущий недоступен."],
       "tip.customNext": [
         "Следующий прокси",
         "Сразу переключается на следующий прокси в вашем списке."
@@ -5656,7 +5832,7 @@
     const hm = (s) => new Date(s * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     const back = inc.back_at ? hm(inc.back_at) + (inc.back_to ? "–" + hm(inc.back_to) : "") : "";
     $("healthActions").hidden = !on || inc.mode === "custom";
-    $("btnKeepLooking").hidden = phase !== "paused";
+    $("btnKeepLooking").hidden = !!inc.stopped;
     $("btnStopLooking").hidden = !!inc.stopped;
     if (!busyIds.has("btnStopLooking")) $("btnStopLooking").disabled = !!inc.stopping;
     $("healthBack").textContent = back && !inc.stopped ? t("inc.back", { back }) : "";
@@ -5668,6 +5844,13 @@
     const secs = Math.max(0, Math.round(now - (inc.since || now)));
     const time = Math.floor(secs / 60) + ":" + String(secs % 60).padStart(2, "0");
     const fill = $("healthProgressFill");
+    const p = inc.progress || {};
+    const STAGE = { rotating: "inc.stRotating", connected: "inc.stConnected", probing: "inc.stProbing",
+      works: "inc.stWorks", spent: "inc.stSpent", unknown: "inc.stUnknown", failed: "inc.stFailed",
+      paused: "inc.stPaused", stopped: "inc.stStopped", pacing: "inc.stPacing", resuming: "inc.stResuming" };
+    const stageText = p.stage && STAGE[p.stage] ? t(STAGE[p.stage]) : "";
+    const shortIp = (ip) => { const s = String(ip || ""); return s.length > 26 ? s.slice(0, 12) + "…" + s.slice(-8) : s; };
+    const ipText = p.ip ? t("inc.stIp", { ip: shortIp(p.ip) }) : "";
     let text;
     if (phase === "paused") {
       const at = new Date((inc.retry_at || now) * 1000);
@@ -5680,18 +5863,20 @@
       text = t("inc.proxy", { time });
       box.classList.add("indeterminate");
     } else {
-      const tried = inc.tried || 0, max = inc.max || 15, n = Math.min(tried + 1, max);
+      const tried = inc.tried || 0, max = inc.max || 15;
+      const seqMax = p.max || max, n = Math.min(Math.max(p.attempt || (tried + 1), 1), seqMax);
       const row = $("healthSteps");
-      if (row.children.length !== max) row.replaceChildren(...Array.from({ length: max }, () => el("i", "")));
+      if (row.children.length !== seqMax) row.replaceChildren(...Array.from({ length: seqMax }, () => el("i", "")));
       [...row.children].forEach((b, i) => { b.className = i < n - 1 ? "used" : i === n - 1 ? "now" : ""; });
-      text = [phase === "checking" ? t("inc.checking") : "", tried ? t(tried === 1 ? "inc.used1" : "inc.used", { n: tried }) : "",
+      text = [stageText, ipText, phase === "checking" ? t("inc.checking") : "",
+              tried ? t(tried === 1 ? "inc.used1" : "inc.used", { n: tried }) : "",
               inc.next === "tor" ? t("inc.tor") : "", time].filter(Boolean).join(" · ");
-      $("healthProgressText").replaceChildren(el("b", "", t("inc.n", { n, max })), " · " + text);
+      $("healthProgressText").replaceChildren(el("b", "", t("inc.n", { n, max: seqMax })), " · " + text);
       return;
     }
     $("healthProgressText").textContent = text;
   }
-  $("btnKeepLooking").onclick = () => runAction("btnKeepLooking", () => api().fix_issue("kick_guard"));
+  $("btnKeepLooking").onclick = () => runAction("btnKeepLooking", () => api().fix_issue("search_harder"));
   $("btnStopLooking").onclick = () => runAction("btnStopLooking", () => api().fix_issue("stop_search"));
   setInterval(() => {  // keep the "so far" clock moving between polls
     try { if (state && state.health) renderIncident(state.health.incident || {}); } catch (e) {}
@@ -6154,6 +6339,11 @@
     const autoResume = sv.auto_resume !== undefined ? sv.auto_resume : true;
     setTag($("autoResumeTag"), autoResume ? t("tag.enabled") : t("tag.disabled"), autoResume ? "ok" : "dim");
     setTag($("newChatTag"), $("chkNewChat").checked ? t("tag.enabled") : t("tag.off"), $("chkNewChat").checked ? "ok" : "dim");
+    setTag($("aggrTag"), $("chkAggressive").checked ? t("tag.enabled") : t("tag.off"), $("chkAggressive").checked ? "ok" : "dim");
+    const healthOn = eg.health_enabled !== false;
+    setTag($("egressHealthTag"), healthOn ? t("tag.enabled") : t("tag.off"), healthOn ? "ok" : "dim");
+    const profOn = !!(eg.warp_profiles && eg.warp_profiles.enabled);
+    setTag($("warpProfilesTag"), profOn ? t("tag.enabled") : t("tag.off"), profOn ? "ok" : "dim");
     // Zen Guard switched to Tor by itself (WARP's addresses were used up): say until when.
     const autoTorUntil = egressMode === "tor" ? (eg.auto_tor_until || 0) : 0;
     if (autoTorUntil > Date.now() / 1000) setTag($("autoTorTag"), t("tag.torUntil", { at: formatTime(autoTorUntil) }), "warn");
@@ -6225,8 +6415,18 @@
     $("scopeWarn").textContent = reverted ? t("scope.reverted") : "";
 
     // Tor
-    $("torStatusDot").className = "subpanel-dot " + (eg.tor_active ? "ok" : "bad");
-    $("torStatusText").textContent = eg.tor_active ? t("tor.active", { target: eg.tor_target }) : t("tor.inactive");
+    const torBlocked = !!eg.tor_blocked;
+    $("torStatusDot").className = "subpanel-dot " + (eg.tor_active ? "ok" : torBlocked ? "bad" : "warn");
+    if (eg.tor_active) $("torStatusText").textContent = t("tor.active", { target: eg.tor_target });
+    else if (torBlocked) $("torStatusText").textContent = t("tor.blocked");
+    else if (eg.tor_running && eg.tor_message) $("torStatusText").textContent = eg.tor_message;
+    else $("torStatusText").textContent = t("tor.inactive");
+    const torNote = $("torBlockedNote");
+    if (torNote) {
+      const showTorNote = !eg.tor_active && torBlocked;
+      torNote.style.display = showTorNote ? "flex" : "none";
+      torNote.textContent = showTorNote ? (eg.tor_message || t("tor.blockedMsg")) : "";
+    }
     if (!busyIds.has("btnTorToggleService")) $("btnTorToggleService").textContent = eg.tor_running ? t("tor.stop") : t("tor.start");
 
     // Custom proxy
@@ -6237,6 +6437,14 @@
     $("customPoolStatus").textContent = eg.custom_pool_count > 1
       ? t("custom.pool", { n: eg.custom_pool_count, node: eg.custom_current_node })
       : t("custom.single");
+    const customCheckEl = $("customCheckStatus");
+    if (customCheckEl) {
+      const chk = eg.custom_check || {};
+      if (chk.running) customCheckEl.textContent = t("custom.checkRunning");
+      else if (chk.error) customCheckEl.textContent = t("custom.checkError", { msg: chk.error });
+      else if (chk.total) customCheckEl.textContent = t("custom.checkDone", { ok: chk.ok || 0, total: chk.total });
+      else customCheckEl.textContent = "";
+    }
 
     // Clean endpoints
     if (eg.clean_endpoints && eg.clean_endpoints.length > 0) {
@@ -6246,6 +6454,60 @@
         cleanSel.replaceChildren();
         eg.clean_endpoints.forEach((ep) => { const o = el("option", "", ep); o.value = ep; cleanSel.append(o); });
       }
+    }
+
+    // Route health, IP quality and WARP profiles
+    const qualityBox = $("qualityBox");
+    if (qualityBox) {
+      const lines = [];
+      const routeLabel = (key) => {
+        if (!key) return "";
+        if (key === "custom-pool-check") return t("quality.poolCheck");
+        const cut = key.indexOf(":");
+        const prefix = cut >= 0 ? key.slice(0, cut) : key;
+        const rest = cut >= 0 ? key.slice(cut + 1) : "";
+        if (prefix === "clean") return t("quality.clean") + (rest ? " " + rest : "");
+        if (prefix === "custom") return t("quality.custom") + (rest ? " " + rest : "");
+        if (prefix === "vpn") return t("quality.vpn") + (rest ? " " + rest : "");
+        if (prefix === "tor") return t("quality.tor");
+        if (prefix === "warp") return t("quality.warp");
+        return key;
+      };
+      const routes = eg.route_health || {};
+      const routeKeys = Object.keys(routes);
+      if (routeKeys.length) {
+        lines.push(t("quality.routes"));
+        routeKeys.sort((a, b) => ((routes[b] || {}).score || 0) - ((routes[a] || {}).score || 0));
+        routeKeys.slice(0, 8).forEach((key) => {
+          const r = routes[key] || {};
+          lines.push(t("quality.route", {
+            route: routeLabel(key),
+            score: Math.round(r.score || 0),
+            ok: r.ok || 0,
+            fail: r.fail || 0,
+            ms: Math.round(r.latency_ms || 0),
+            extra: r.penalized ? " " + t("quality.penalized") : "",
+          }));
+        });
+      }
+      const ipRows = eg.ip_quality || [];
+      if (ipRows.length) {
+        lines.push(t("quality.ips"));
+        ipRows.slice(0, 5).forEach((r) => {
+          lines.push(t("quality.ip", {
+            ip: r.ip || "?", score: Math.round(r.score || 0), ms: Math.round(r.latency_ms || 0),
+            ok: r.ok || 0, fail: r.fail || 0,
+          }));
+        });
+      }
+      const wp = eg.warp_profiles || {};
+      if (wp.enabled) {
+        const saved = (wp.slots || []).filter((s) => s && s.saved).length;
+        lines.push(t("quality.profiles", {
+          current: (wp.current || 0) + 1, count: wp.count || 2, saved: saved,
+        }));
+      }
+      qualityBox.textContent = lines.length ? lines.join("\n") : t("quality.empty");
     }
 
     renderLogs();
@@ -6757,7 +7019,10 @@
     const ptype = $("selProxyType").value;
     runAction("tabModeCustom", () => api().set_egress_mode("custom", addr, ptype), t("mode.switching"));
   };
-  $("tabModeClean").onclick = () => pickMode("clean");
+  $("tabModeClean").onclick = () => {
+    pickMode("clean");
+    runAction("tabModeClean", () => api().set_egress_mode("clean"), t("mode.switching"));
+  };
   $("tabModeVpn").onclick = () => pickMode("vpn");
 
   /* ---------- Your VPN (VPN apps the user already has) ---------- */
@@ -7038,6 +7303,8 @@
     }
     return r;
   }, t("custom.busyImport"));
+  $("btnCheckCustomProxies").onclick = () => runAction("btnCheckCustomProxies",
+    () => api().check_custom_proxies($("selProxyType").value), t("custom.checkBusy"));
 
   $("btnApplyCleanEndpoint").onclick = () => {
     const ep = $("selCleanEndpoint").value;
@@ -7104,7 +7371,6 @@
     chkNotifyHops: "notify_hops",
     chkNotifyUpdates: "notify_updates",
     chkPlugin: "opencode_plugin",
-    chkDesktopBrand: "desktop_brand",
     chkHideBanner: "hide_limit_banner",
     chkExtras: "opencode_extras",
     chkAutoUpdate: "auto_update",
@@ -7112,6 +7378,11 @@
     chkAutoTor: "auto_tor",
     chkTurbo: "turbo",
     chkNewChat: "new_chat_on_limit",
+    chkAggressive: "aggressive_mode",
+    chkEgressHealth: "egress_health",
+    chkWarpFallback: "warp_protocol_fallback",
+    chkParallelWarp: "parallel_warp_profiles",
+    chkIpQuality: "ip_quality",
   };
   /* ---------- voice typing (downloaded once, used from OpenCode's chat box) ---------- */
   let voiceTimer = 0;
@@ -7152,6 +7423,14 @@
       const s = await api().get_app_settings();
       for (const [id, key] of Object.entries(APP_SWITCHES)) {
         if (!busyIds.has(id)) $(id).checked = !!s[key];
+      }
+      const numFallback = $("numEgressFallback");
+      if (numFallback && !busyIds.has("numEgressFallback") && s.egress_fallback_seconds !== undefined) {
+        numFallback.value = Math.max(1, Math.min(30, Math.round(Number(s.egress_fallback_seconds) || 4)));
+      }
+      const numProfiles = $("numWarpProfiles");
+      if (numProfiles && !busyIds.has("numWarpProfiles") && s.warp_profiles_count !== undefined) {
+        numProfiles.value = Math.max(2, Math.min(4, Math.round(Number(s.warp_profiles_count) || 2)));
       }
       const tray = !!s.tray_available;
       setTag($("trayTag"), tray ? t("app.trayOn") : t("app.trayOff"), tray ? "ok" : "warn");
@@ -7202,6 +7481,19 @@
     $(id).onchange = (e) =>
       runAction(id, () => api().set_app_setting(key, e.target.checked)).then(loadAppSettings);
   }
+  function wireNumberSetting(id, key, min, max) {
+    const input = $(id);
+    if (!input) return;
+    input.onchange = () => {
+      let value = Number(input.value);
+      if (!Number.isFinite(value)) value = min;
+      value = Math.max(min, Math.min(max, Math.round(value)));
+      input.value = value;
+      runAction(id, () => api().set_app_setting(key, value)).then(loadAppSettings);
+    };
+  }
+  wireNumberSetting("numEgressFallback", "egress_fallback_seconds", 1, 30);
+  wireNumberSetting("numWarpProfiles", "warp_profiles_count", 2, 4);
   const NOTIFY_SAMPLES = ["info", "problem", "hop"];
   let notifySample = 0;
 

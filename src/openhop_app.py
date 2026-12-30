@@ -63,7 +63,14 @@ if _GUI_RUN:
     try:  # hard crashes (inside WebView2/.NET) leave a Python stack here instead of vanishing
         import faulthandler
         _STARTUP_LOG.parent.mkdir(parents=True, exist_ok=True)
-        _FAULT_FILE = open(_STARTUP_LOG.with_name("crash.log"), "a", encoding="utf-8")
+        _crash_log = _STARTUP_LOG.with_name("crash.log")
+        try:  # crashes must not grow the log without limit: keep only the latest part
+            if _crash_log.is_file() and _crash_log.stat().st_size > 384 * 1024:
+                tail = _crash_log.read_bytes()[-64 * 1024:]
+                _crash_log.write_bytes(tail)
+        except Exception:
+            pass
+        _FAULT_FILE = open(_crash_log, "a", encoding="utf-8")
         faulthandler.enable(file=_FAULT_FILE)
     except Exception:
         pass
@@ -84,6 +91,7 @@ from ouc_common import (
     current_warp_scope,
     ensure_warp_protocol,
     preferred_warp_protocol,
+    protocol_fallback_allowed,
     BIN_DIR,
     CREATE_NO_WINDOW,
     DEST_DIR,
@@ -171,7 +179,14 @@ _WORKER_FILES = (
     "usage_stats.py",   # guard: the anonymous daily summary (how many IPs people use)
     "pacing.py",        # spacing of new shared addresses: guard, window and the manual command
     "notices.py",       # Zen Guard reads the maintenance mode from it
+    "cleanup.py",       # window + keeper: removes temp/log/update leftovers on their own
+    "egress_router.py", # proxy + guard + window: health-scored egress routes and fallback timing
+    "ip_quality.py",    # guard + window: IP latency/stability quality from probe results
+    "warp_profiles.py", # guard: optional parallel WARP registrations cycled between hops
+    "service_wiring.py",  # window + keeper: safely wires/unwires OpenCode's service.json proxy
 )
+_CUSTOM_CHECK_LOCK = threading.Lock()
+_CUSTOM_CHECK: dict = {"running": False, "at": 0.0, "results": [], "total": 0, "ok": 0, "error": ""}
 _SERVICE_ENV_KEYS = (
     "HTTPS_PROXY",
     "HTTP_PROXY",
@@ -1533,9 +1548,42 @@ class AvatarControlApi:
                 self._state_cache = None  # the next poll builds every text in the new language
                 return {"ok": True, "language": value, "ui_lang": ui_lang(),
                         "message": L("Language changed.", "Idioma cambiado.", "Язык изменён.")}
+            if key == "egress_fallback_seconds":
+                try:
+                    value = max(0.5, min(30.0, float(value)))
+                except (TypeError, ValueError):
+                    value = 4.0
+            elif key == "warp_profiles_count":
+                try:
+                    value = max(2, min(4, int(float(value))))
+                except (TypeError, ValueError):
+                    value = 2
             save_setting(key, value)
+            if key in ("egress_health", "egress_fallback_seconds", "warp_protocol_fallback",
+                       "parallel_warp_profiles", "warp_profiles_count", "ip_quality"):
+                self._state_cache = None
+                if key == "warp_protocol_fallback" and value:
+                    try:
+                        import ouc_common
+                        ouc_common.reset_warp_protocol_choice()
+                    except Exception:
+                        pass
+            if key == "aggressive_mode":
+                self._state_cache = None
+                if value:
+                    self._kick_guard()
+                return {"ok": True, "message": (
+                    L("Aggressive mode is on: new addresses are tried faster and pauses are shorter. "
+                      "It uses up shared addresses faster.",
+                      "Modo agresivo activado: las direcciones nuevas se prueban más rápido y las pausas son más cortas. "
+                      "Gasta las direcciones compartidas más deprisa.",
+                      "Агрессивный режим включён: адреса меняются чаще, паузы короче. Общие адреса расходуются быстрее.")
+                    if value else
+                    L("Aggressive mode is off.", "Modo agresivo desactivado.", "Агрессивный режим выключен."))}
             if key == "desktop_brand":
-                return self._sync_desktop_brand(bool(value))
+                # The openhop.cfd start-screen wordmark was removed: keep OpenCode's own look.
+                save_setting(key, False)
+                return self._sync_desktop_brand(False)
             if key == "hide_limit_banner":
                 return self._sync_limit_banner()
             if key == "opencode_extras":
@@ -1547,6 +1595,11 @@ class AvatarControlApi:
             return {"ok": False, "message": L(f"Unknown setting: {key}", f"Ajuste desconocido: {key}", f"Неизвестная настройка: {key}")}
 
     def _sync_desktop_brand(self, want: bool) -> dict:
+        """Remove the old openhop.cfd start-screen wordmark if an older version added it."""
+        if want:
+            return {"ok": True, "message": L("Saved. The openhop.cfd start-screen wordmark was removed from this build.",
+                                             "Guardado. Esta versión ya no pone openhop.cfd en la pantalla de inicio.",
+                                             "Сохранено. В этой сборке надпись openhop.cfd на стартовом экране убрана.")}
         try:
             import desktop_brand
             st = desktop_brand.status()
@@ -1555,12 +1608,11 @@ class AvatarControlApi:
             if not st.get("installed"):
                 return {"ok": True, "message": L("Saved. OpenCode Desktop isn't installed, so there's nothing to change.",
                                                  "Guardado. OpenCode Desktop no está instalado, así que no hay nada que cambiar.", "Сохранено. OpenCode Desktop не установлен, поэтому менять нечего.")}
-            ok, msg = desktop_brand.apply() if want else desktop_brand.restore()
+            ok, msg = desktop_brand.restore()
             if not ok and st.get("running"):
-                msg = L("Saved. Close OpenCode Desktop and openhop will " +
-                        ("add openhop.cfd" if want else "put OpenCode's own word back") + " within a couple of minutes.",
-                        "Guardado. Cierra OpenCode Desktop y openhop " +
-                        ("pondrá openhop.cfd" if want else "devolverá la palabra de OpenCode") + " en un par de minutos.", ("Сохранено. Закройте OpenCode Desktop, и openhop " + ("добавит openhop.cfd" if want else "вернёт собственную надпись OpenCode") + " в течение пары минут."))
+                msg = L("Saved. Close OpenCode Desktop and openhop will put its own look back within a couple of minutes.",
+                        "Guardado. Cierra OpenCode Desktop y openhop devolverá su aspecto original en un par de minutos.",
+                        "Сохранено. Закройте OpenCode Desktop, и openhop в течение пары минут вернёт его исходный вид.")
                 ok = True
             return {"ok": ok, "message": msg}
         except Exception:
@@ -2101,7 +2153,8 @@ class AvatarControlApi:
                 _deploy_scripts_and_shims()
                 if self._migration.get("had_path"):
                     _update_user_path(True)
-                if self._migration.get("had_tasks"):
+                from openhop_tray import load_settings as _load_mig_settings
+                if self._migration.get("had_tasks") and _load_mig_settings().get("sign_in_tasks"):
                     self.toggle_autostart(True)
                 self._startup_note = lambda: L("openhop moved your settings over from Opencode Unlimited.",
                                                "openhop ha traído tus ajustes de Opencode Unlimited.", "openhop перенёс ваши настройки из Opencode Unlimited.")
@@ -2137,15 +2190,40 @@ class AvatarControlApi:
                     except Exception:
                         pass
         from ouc_common import is_openhop_off
-        if not is_openhop_off():
-            self._ensure_proxy_active(wait=8.0)
+        try:
+            import service_wiring
+            if is_openhop_off():
+                # Master switch off: OpenCode must not keep a dead local proxy in service.json.
+                res = service_wiring.unwire_own_proxy(SERVICE_PROXY_PORT)
+                if res.get("changed"):
+                    append_log(DEST_DIR / "logs" / "workers.log",
+                               "unwired OpenCode service proxy at startup (openhop is off)")
+            elif not self._ensure_proxy_active(wait=8.0):
+                # Neither keeper nor the window fallback could host :41987: leave OpenCode direct.
+                res = service_wiring.unwire_own_proxy(SERVICE_PROXY_PORT)
+                if res.get("changed"):
+                    append_log(DEST_DIR / "logs" / "workers.log",
+                               "unwired OpenCode service proxy at startup: local proxy didn't start")
+        except Exception as exc:
+            append_log(DEST_DIR / "logs" / "workers.log", f"startup service proxy check failed: {exc}")
 
     def _repair_sign_in_tasks(self) -> None:
-        """Point the sign-in tasks at this exe when they run another program (see _task_is_current). Only the exe
-        does it: running from source must not rewrite the tasks of the installed app."""
+        """Keep the logon tasks only while the user has 'Protect from sign-in' on: point them at this exe
+        when they run another program (see _task_is_current), and delete leftovers when the switch is off.
+        Only the exe does it: running from source must not rewrite the tasks of the installed app."""
         if not getattr(sys, "frozen", False):
             return
         try:
+            from openhop_tray import load_settings
+            enabled = bool(load_settings().get("sign_in_tasks"))
+            if not enabled:
+                leftovers = [name for name in _WORKERS if _task_exists(_WORKERS[name][1])]
+                if leftovers:
+                    for name in _WORKERS:
+                        run_hidden(["schtasks", "/Delete", "/TN", _WORKERS[name][1], "/F"], timeout=8.0)
+                    append_log(DEST_DIR / "logs" / "workers.log",
+                               f"removed sign-in task(s) of {', '.join(leftovers)}: the switch is off")
+                return
             stale = [name for name in _WORKERS if _task_is_current(name) is False]
             if not stale:
                 return
@@ -2286,12 +2364,13 @@ class AvatarControlApi:
 
     def get_state_cached(self, max_age: float = 10.0) -> dict:
         """Recent state without hammering warp-cli (used by the tray watcher while the UI also polls)."""
+        use_cache = float(max_age) > 0  # max_age=0 always means "refresh now", even within the same clock tick
         cached = self._state_cache
-        if cached and time.time() - cached[0] <= max_age:
+        if use_cache and cached and time.time() - cached[0] <= max_age:
             return cached[1]
         with self._state_lock:
             cached = self._state_cache
-            if cached and time.time() - cached[0] <= max_age:
+            if use_cache and cached and time.time() - cached[0] <= max_age:
                 return cached[1]
             return self.get_state()
 
@@ -2461,6 +2540,7 @@ class AvatarControlApi:
             guard_failed=int(guard_state.get("failed_hops", 0) or 0),
             guard_last_ok=float(guard_state.get("last_ok_hop", 0) or 0),
             guard_hops_max=int(guard_state.get("hops_max", 0) or 0),
+            guard_progress=guard_state.get("progress"),
             refused_chats=refused_chats,
             **self._warp_trouble(warp_bin, connected, guard_state),
             keeper_heartbeat=_heartbeat_age(KEEPER_LOG_FILE.parent / "heartbeat.txt"),
@@ -2583,6 +2663,7 @@ class AvatarControlApi:
         guard_failed: int = 0,
         guard_last_ok: float = 0.0,
         guard_hops_max: int = 0,
+        guard_progress: dict | None = None,
         warp_service: str = "",
         warp_cant_connect: bool = False,
         warp_port_taken: str = "",
@@ -2706,10 +2787,18 @@ class AvatarControlApi:
                       f"{vname} está apagada, así que OpenCode está frenado. Conéctala en su app.", f"{vname} отключён, поэтому OpenCode приостановлен. Подключите его в приложении."),
                     "open_vpn", L(f"Open {vname}", f"Abrir {vname}", f"Открыть {vname}"))
         elif mode == "tor" and not egress.get("tor_active"):
-            add("bad", L("Tor isn't running", "Tor no está funcionando", "Tor не запущен"),
-                L("Tor mode is selected but no Tor proxy is reachable.",
-                  "Has elegido el modo Tor, pero no se encuentra ningún proxy de Tor.", "Выбран режим Tor, но ни один прокси Tor недоступен."),
-                "start_tor", L("Start Tor", "Iniciar Tor", "Запустить Tor"))
+            if egress.get("tor_blocked"):
+                add("bad", L("Tor is blocked on this network", "Tor está bloqueado en esta red", "Tor заблокирован в этой сети"),
+                    str(egress.get("tor_message") or L(
+                        "Tor can't finish connecting. Try Tor Browser or another connection type in Advanced.",
+                        "Tor no termina de conectar. Prueba Tor Browser u otro tipo de conexión en Avanzado.",
+                        "Tor не может завершить подключение. Попробуйте Tor Browser или другой тип подключения в разделе «Дополнительно».")),
+                    "use_tor", L("Try Tor", "Probar Tor", "Попробовать Tor"))
+            else:
+                add("bad", L("Tor isn't running", "Tor no está funcionando", "Tor не запущен"),
+                    L("Tor mode is selected but no Tor proxy is reachable.",
+                      "Has elegido el modo Tor, pero no se encuentra ningún proxy de Tor.", "Выбран режим Tor, но ни один прокси Tor недоступен."),
+                    "start_tor", L("Start Tor", "Iniciar Tor", "Запустить Tor"))
         if mode == "custom" and installed and not guard_running:
             add("warn", L("Automatic proxy reconnect is off", "La reconexión automática del proxy está desactivada", "Автопереподключение прокси выключено"),
                 L("Turn it on to reconnect through your proxy when OpenCode reaches its free limit.",
@@ -2863,6 +2952,9 @@ class AvatarControlApi:
             "stopping": (GUARD_LOG_FILE.parent / "stop_search").is_file(),
             "next": "",
         }
+        prog = guard_progress if isinstance(guard_progress, dict) else {}
+        if prog.get("stage") and now - float(prog.get("at", 0) or 0) < 600:
+            inc_view["progress"] = dict(prog)
         if mode == "custom" and isinstance(custom_reconnect, dict) and custom_reconnect.get("at", 0) >= since:
             inc_view["reconnect"] = custom_reconnect
         # When OpenCode refills the free messages, and what openhop tries when these addresses don't work.
@@ -3093,13 +3185,15 @@ class AvatarControlApi:
     def _kick_guard() -> None:
         """Ask Zen Guard to end its rotation pause now (it checks every 10 s)."""
         try:
-            (GUARD_LOG_FILE.parent / "kick").write_text(str(time.time()), encoding="utf-8")
+            kick = GUARD_LOG_FILE.parent / "kick"
+            kick.parent.mkdir(parents=True, exist_ok=True)
+            kick.write_text(str(time.time()), encoding="utf-8")
         except Exception:
             pass
 
     def fix_issue(self, action: str) -> dict:
         """One-click fixes for the problems listed in the health panel."""
-        if action in ("kick_guard", "resend_continue", "rescue_stuck"):
+        if action in ("kick_guard", "resend_continue", "rescue_stuck", "search_harder"):
             from proxy_chain import get_egress_config
             if get_egress_config().get("mode") == "vpn":
                 return {"ok": False, "message": L("This action is unavailable with Your VPN.",
@@ -3164,6 +3258,18 @@ class AvatarControlApi:
                 return {"ok": False, "message": L("Couldn't stop it. Try again.", "No se pudo parar. Prueba otra vez.", "Не удалось остановить. Попробуйте ещё раз.")}
             return {"ok": True, "message": L("openhop stops looking and tells you when free messages are back.",
                                              "openhop deja de buscar y te avisa cuando vuelvan los mensajes gratis.", "openhop перестанет искать и сообщит, когда бесплатные сообщения снова появятся.")}
+        if action == "search_harder":
+            try:
+                from openhop_tray import save_setting
+                save_setting("aggressive_mode", True)
+            except Exception:
+                pass
+            self._state_cache = None
+            self._kick_guard()
+            return {"ok": True, "message": L(
+                "Aggressive search is on: openhop tries new addresses faster and pauses for less time.",
+                "Búsqueda agresiva activada: openhop prueba direcciones nuevas más rápido y hace pausas más cortas.",
+                "Активный поиск включён: openhop чаще меняет адреса и делает паузы короче.")}
         if action == "rescue_stuck":
             # Chats stopped at the free limit with nothing fixing them: Zen Guard gets a new IP (in any
             # connection type) and sends them 'continue'. A guard that wasn't running does this when it starts.
@@ -3250,6 +3356,35 @@ class AvatarControlApi:
                 configured_at = int(EGRESS_CONFIG_FILE.stat().st_mtime)
             except OSError:
                 configured_at = 0
+            try:
+                from tor_manager import tor_status_info
+                tor_info = tor_status_info()
+            except Exception:
+                tor_info = {}
+            try:
+                import egress_router
+                route_health = egress_router.snapshot()
+                health_enabled = egress_router.health_enabled()
+                fallback_seconds = egress_router.fallback_seconds()
+            except Exception:
+                route_health, health_enabled, fallback_seconds = {}, True, 4.0
+            try:
+                import ip_quality
+                ip_rows = ip_quality.summary(10)
+                ip_quality_enabled = ip_quality.enabled()
+            except Exception:
+                ip_rows, ip_quality_enabled = [], True
+            try:
+                import warp_profiles
+                profiles_info = warp_profiles.status()
+                protocol_fallback = True
+                try:
+                    from ouc_common import protocol_fallback_allowed
+                    protocol_fallback = protocol_fallback_allowed()
+                except Exception:
+                    pass
+            except Exception:
+                profiles_info, protocol_fallback = {}, True
             return {
                 **vpn_info,
                 "mode": cfg.get("mode", "warp"),
@@ -3265,10 +3400,21 @@ class AvatarControlApi:
                 "custom_current_node": f"{proxy_label(cur_entry)} (#{cur_i + 1}/{cur_total})",
                 "custom_node": proxy_label(cur_entry),        # for the cards: never shows a password
                 "custom_auth": bool(cur_entry.get("user")),
+                "custom_check": self._custom_check_state(),
                 "tor_active": bool(target),
                 "tor_target": f"{target[0]}:{target[1]}" if target else L("Not running", "Apagado", "Не запущено"),
                 "tor_running": is_portable_tor_running(),
+                "tor_blocked": bool(tor_info.get("blocked")),
+                "tor_bootstrapped": tor_info.get("bootstrapped"),
+                "tor_message": str(tor_info.get("message") or ""),
                 "clean_endpoints": list(KNOWN_CLEAN_ENDPOINTS),
+                "route_health": route_health,
+                "health_enabled": bool(health_enabled),
+                "fallback_seconds": float(fallback_seconds),
+                "protocol_fallback": bool(protocol_fallback),
+                "ip_quality": ip_rows,
+                "ip_quality_enabled": bool(ip_quality_enabled),
+                "warp_profiles": profiles_info,
             }
         except Exception as exc:
             return {"mode": "warp", "warp_scope": "isolated", "error": str(exc), "clean_endpoints": []}
@@ -3522,6 +3668,10 @@ class AvatarControlApi:
             if not get_active_tor_target():
                 threading.Thread(target=start_portable_tor, daemon=True).start()
         if mode == "custom":
+            try:
+                self._launch_custom_check(custom_type, timeout=1.5, max_nodes=20, auto=True)
+            except Exception:
+                pass
             return {"ok": True, "config": cfg, "message": L(
                 "Proxy saved. Check your OpenCode chat.", "Proxy guardado. Comprueba tu chat de OpenCode.", "Прокси сохранён. Проверьте чат OpenCode.")}
         return {"ok": True, "config": cfg, "message": L(f"Connection type switched to: {mode.upper()}",
@@ -3547,6 +3697,85 @@ class AvatarControlApi:
         from tor_manager import start_portable_tor, stop_portable_tor
         ok, msg = start_portable_tor() if enable else stop_portable_tor()
         return {"ok": ok, "message": msg}
+
+    @staticmethod
+    def _custom_check_state() -> dict:
+        with _CUSTOM_CHECK_LOCK:
+            rows = list(_CUSTOM_CHECK.get("results") or [])
+            return {
+                "running": bool(_CUSTOM_CHECK.get("running")),
+                "at": float(_CUSTOM_CHECK.get("at", 0) or 0),
+                "total": int(_CUSTOM_CHECK.get("total", 0) or 0),
+                "ok": int(_CUSTOM_CHECK.get("ok", 0) or 0),
+                "error": str(_CUSTOM_CHECK.get("error") or ""),
+                "results": rows[:50],
+            }
+
+    def _launch_custom_check(self, list_type: str = "socks5", timeout: float = 2.0,
+                             max_nodes: int = 30, auto: bool = False) -> dict:
+        """Check the saved proxy list in the background, score nodes and switch to the best healthy one."""
+        from proxy_chain import get_egress_config
+        cfg = get_egress_config()
+        raw = str(cfg.get("custom_proxy") or "")
+        ptype = str(list_type or cfg.get("custom_type") or "socks5").lower()
+        if not raw.strip():
+            return {"ok": False, "message": L("Your proxy list is empty.", "Tu lista de proxies está vacía.", "Ваш список прокси пуст.")}
+        with _CUSTOM_CHECK_LOCK:
+            if _CUSTOM_CHECK.get("running"):
+                return {"ok": True, "running": True,
+                        "message": L("Checking proxies…", "Comprobando proxies…", "Проверка прокси…")}
+            _CUSTOM_CHECK.update(running=True, at=time.time(), results=[], total=0, ok=0, error="")
+        limit_nodes = max(1, min(int(max_nodes or 30), 50))
+        node_timeout = max(1.0, min(float(timeout or 2.0), 5.0))
+
+        def _run() -> None:
+            changed = False
+            try:
+                from proxy_chain import check_custom_proxy_pool, get_current_custom_entry
+                try:
+                    before_idx = get_current_custom_entry()[1]
+                except Exception:
+                    before_idx = -1
+                results = check_custom_proxy_pool(raw, ptype, timeout=node_timeout, max_nodes=limit_nodes)
+                healthy = sum(1 for r in results if r.get("ok"))
+                try:
+                    after_idx = get_current_custom_entry()[1]
+                except Exception:
+                    after_idx = before_idx
+                changed = bool(after_idx != before_idx)
+                with _CUSTOM_CHECK_LOCK:
+                    _CUSTOM_CHECK.update(running=False, at=time.time(), results=results,
+                                         total=len(results), ok=healthy, error="")
+                if changed:
+                    try:
+                        from ouc_common import bump_egress_epoch
+                        bump_egress_epoch()
+                    except Exception:
+                        pass
+                    try:
+                        if not auto:
+                            self._refresh_egress_async(force=True)
+                            self._refresh_probe_async(force=True)
+                        else:
+                            # Auto check after saving: only refresh when the active node really changed.
+                            self._refresh_egress_async(force=True)
+                    except Exception:
+                        pass
+            except Exception as exc:
+                with _CUSTOM_CHECK_LOCK:
+                    _CUSTOM_CHECK.update(running=False, at=time.time(), results=[], error=str(exc)[:160])
+
+        threading.Thread(target=_run, daemon=True).start()
+        return {"ok": True, "running": True,
+                "message": L("Checking proxies…", "Comprobando proxies…", "Проверка прокси…")}
+
+    def check_custom_proxies(self, custom_type: str = "", timeout: float = 2.0,
+                             max_nodes: int = 30) -> dict:
+        """Manual "Check proxies" button: test all list nodes and show healthy ones in state."""
+        from proxy_chain import get_egress_config
+        cfg = get_egress_config()
+        ptype = str(custom_type or cfg.get("custom_type") or "socks5").lower()
+        return self._launch_custom_check(ptype, timeout=timeout, max_nodes=max_nodes, auto=False)
 
     def rotate_custom_proxy(self) -> dict:
         from proxy_chain import reconnect_custom_proxy
@@ -3655,6 +3884,23 @@ class AvatarControlApi:
                 self._refresh_egress_async(force=True)
                 return {"ok": True, "message": L(f"WARP repaired itself and connected ({scope_name}).",
                                                  f"WARP se ha reparado solo y está conectado ({scope_name}).", f"WARP восстановился сам и подключился ({scope_name}).")}
+
+        # MASQUE (or WireGuard) may be blocked on this network: try the alternate WARP protocol once.
+        if protocol_fallback_allowed():
+            try:
+                alt = "wireguard" if preferred_warp_protocol(scope) == "masque" else "masque"
+                ensure_warp_protocol(alt, warp_bin=warp)
+                apply_warp_mode(scope, warp_bin=warp, protocol=alt)
+                run_warp(["connect"], warp_bin=warp)
+                for _ in range(6):
+                    time.sleep(1.0)
+                    conn, _, _ = warp_status(warp)
+                    if conn:
+                        self._refresh_egress_async(force=True)
+                        return {"ok": True, "message": L(f"WARP connected using {alt} ({scope_name}).",
+                                                         f"WARP conectado usando {alt} ({scope_name}).", f"WARP подключён через {alt} ({scope_name}).")}
+            except Exception:
+                pass
 
         return {"ok": False, "message": L("WARP is still connecting; press refresh in a moment.",
                                           "WARP todavía se está conectando; pulsa recargar en un momento.", "WARP всё ещё подключается; нажмите «Обновить» через мгновение.")}
@@ -3897,33 +4143,30 @@ class AvatarControlApi:
                                  "conexión normal. Pulsa 'Instalar / Reparar' y vuelve a intentarlo.", "Фоновый прокси не смог запуститься, поэтому OpenCode остался на обычном подключении. Нажмите «Установить / восстановить» и повторите попытку."),
                 }
 
-        # 2. Update service.json directly in Python (100% reliable, zero CLI dependencies)
+        # 2. Update service.json directly in Python (100% reliable, zero CLI dependencies).
+        # Disabling only removes our own loopback port, never another local proxy app.
+        import service_wiring
+        removed_keys: list[str] = []
         try:
-            cfg = {}
-            if cfg_file.is_file():
-                try:
-                    cfg = json.loads(cfg_file.read_text(encoding="utf-8"))
-                except Exception:
-                    pass
-            if not isinstance(cfg.get("env"), dict):
-                cfg["env"] = {}
-
             if enable:
-                for k in ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"):
-                    cfg["env"][k] = proxy_url
-                for k in ("NO_PROXY", "no_proxy"):
-                    cfg["env"][k] = "127.0.0.1,localhost,::1"
+                res = service_wiring.wire_own_proxy(SERVICE_PROXY_PORT)
             else:
-                for k in _SERVICE_ENV_KEYS:
-                    cfg["env"].pop(k, None)
-                if not cfg["env"]:
-                    cfg.pop("env", None)
-
-            cfg_file.parent.mkdir(parents=True, exist_ok=True)
-            cfg_file.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+                res = service_wiring.unwire_own_proxy(SERVICE_PROXY_PORT)
+                removed_keys = list(res.get("removed") or [])
+            if not res.get("ok"):
+                raise RuntimeError(res.get("error") or "service.json update failed")
         except Exception as exc:
             return {"ok": False, "message": L(f"Couldn't update OpenCode's service.json: {exc}",
                                               f"No se pudo actualizar service.json de OpenCode: {exc}", f"Не удалось обновить service.json OpenCode: {exc}")}
+
+        # Nothing of ours was wired: don't touch another app's OpenCode proxy setting.
+        if not enable and not removed_keys:
+            return {
+                "ok": True,
+                "message": L("OpenCode Desktop is back on its normal connection.",
+                             "OpenCode Desktop vuelve a usar su conexión normal.",
+                             "OpenCode Desktop снова использует обычное подключение."),
+            }
 
         # 3. If opencode CLI is present, run official commands as well
         oc = find_opencode_cli()
@@ -3935,7 +4178,7 @@ class AvatarControlApi:
                     run_hidden([oc, "service", "set", "env", "HTTP_PROXY", proxy_url], timeout=4.0)
                     run_hidden([oc, "service", "set", "env", "NO_PROXY", "127.0.0.1,localhost,::1"], timeout=4.0)
                 else:
-                    for k in _SERVICE_ENV_KEYS:
+                    for k in removed_keys:
                         run_hidden([oc, "service", "unset", "env", k], timeout=4.0)
                 restarted = run_hidden([oc, "service", "restart"], timeout=5.0).returncode == 0
             except Exception:
@@ -3964,9 +4207,11 @@ class AvatarControlApi:
         }
 
     def toggle_autostart(self, enable: bool) -> dict:
+        from openhop_tray import save_setting
         if not enable:
             for tn in (TASK_KEEPER, TASK_GUARD):
                 run_hidden(["schtasks", "/Delete", "/TN", tn, "/F"], timeout=8.0)
+            save_setting("sign_in_tasks", False)
             return {"ok": True, "message": L("Protection no longer starts when you sign in.",
                                              "La protección ya no se activa al iniciar sesión.", "Защита больше не запускается при входе в систему.")}
 
@@ -3988,6 +4233,7 @@ class AvatarControlApi:
             if res.returncode != 0:
                 return {"ok": False, "message": L(f"Couldn't set up the sign-in tasks: {res.stderr.strip()}",
                                                   f"No se pudieron crear las tareas de inicio de sesión: {res.stderr.strip()}", f"Не удалось создать задачи входа в систему: {res.stderr.strip()}")}
+        save_setting("sign_in_tasks", True)
         return {"ok": True, "message": L("Protection now starts by itself when you sign in.",
                                          "La protección ahora se activa sola al iniciar sesión.", "Защита теперь запускается сама при входе в систему.")}
 
@@ -4132,6 +4378,24 @@ class AvatarControlApi:
                     self._refresh_egress_async(force=True)
                     return {"ok": True, "message": L(f"WARP repaired. Traffic goes through Cloudflare again ({scope_name}).",
                                                      f"WARP reparado. El tráfico vuelve a pasar por Cloudflare ({scope_name}).", f"WARP восстановлен. Трафик снова идёт через Cloudflare ({scope_name}).")}
+
+            # Preferred protocol failed: try the alternate protocol briefly before re-registering.
+            if protocol_fallback_allowed():
+                try:
+                    alt = "wireguard" if preferred_warp_protocol(scope) == "masque" else "masque"
+                    ensure_warp_protocol(alt, warp_bin=wb)
+                    apply_warp_mode(scope, warp_bin=wb, protocol=alt)
+                    run_warp(["connect"], warp_bin=wb)
+                    for _ in range(5):
+                        time.sleep(1.0)
+                        conn, _, raw = warp_status(wb)
+                        raw_low = raw.lower()
+                        if conn and "mitm" not in raw_low and "unable" not in raw_low and self._warp_path_ok(wb):
+                            self._refresh_egress_async(force=True)
+                            return {"ok": True, "message": L(f"WARP repaired using {alt} ({scope_name}).",
+                                                             f"WARP reparado usando {alt} ({scope_name}).", f"WARP восстановлен через {alt} ({scope_name}).")}
+                except Exception:
+                    pass
 
             # Phase 2: Re-register only if registration is actually corrupted, missing, or blocked by MITM
             if "registration missing" in raw_low or "not registered" in raw_low or "mitm" in raw_low:
@@ -4494,16 +4758,18 @@ class AvatarControlApi:
             from ouc_common import OFF_FILE
             OFF_FILE.unlink(missing_ok=True)   # Install / Repair turns everything on, the master switch included
             _update_user_path(True)
-            self.toggle_autostart(True)
+            from openhop_tray import load_settings as _load_repair_settings
+            # Never turn Windows autostart on behind the user's back: only repair the tasks if they had it on.
+            self.toggle_autostart(bool(_load_repair_settings().get("sign_in_tasks")))
             self.toggle_worker("keeper", True)
             self.toggle_worker("guard", True)
             self.warp_connect()
             self.toggle_desktop_service_proxy(True)
             self._refresh_egress_async(force=True)
-            return {"ok": True, "message": L("Everything is in place: background protection, startup, the 'opencode' "
+            return {"ok": True, "message": L("Everything is in place: background protection, the 'opencode' "
                                              "command and OpenCode Desktop's connection.",
-                                             "Todo está en su sitio: protección en segundo plano, inicio, el comando "
-                                             "'opencode' y la conexión de OpenCode Desktop.", "Всё на месте: фоновая защита, автозапуск, команда «opencode» и подключение OpenCode Desktop.")}
+                                             "Todo está en su sitio: protección en segundo plano, el comando "
+                                             "'opencode' y la conexión de OpenCode Desktop.", "Всё на месте: фоновая защита, команда «opencode» и подключение OpenCode Desktop.")}
         finally:
             self._action_lock.release()
 
@@ -4518,7 +4784,7 @@ class AvatarControlApi:
                 save_setting(desktop_brand.BANNER_KEY, False)
                 save_setting(desktop_brand.EXTRAS_KEY, False)
                 st = desktop_brand.status()
-                if st.get("patched") or st.get("banner_hidden"):
+                if st.get("patched") or st.get("banner_hidden") or st.get("extras"):
                     ok, _msg = desktop_brand.restore_all()
                     if not ok:
                         return {"ok": False, "message": L("Close OpenCode Desktop first, then uninstall again "
@@ -5262,6 +5528,33 @@ def main() -> int:
     if ui_lock is None:
         ui_lock = acquire_mutex(MUTEX_UI)
 
+    # Upgrade older settings before any worker starts: startup/off-by-default migration and logon tasks.
+    try:
+        from openhop_tray import apply_first_run_defaults
+        apply_first_run_defaults()
+    except Exception as exc:
+        append_log(DEST_DIR / "logs" / "tray.log", f"startup migration failed: {exc}")
+
+    # Housekeeping in the background: orphaned PyInstaller temp folders, old logs, update leftovers.
+    try:
+        import cleanup
+        cleanup.start_background()
+    except Exception as exc:
+        append_log(DEST_DIR / "logs" / "cleanup.log", f"could not start cleanup: {exc}")
+
+    # If Windows logs off/shuts down while openhop is running, take our proxy out of
+    # OpenCode's service.json first, so OpenCode still works on the next boot even
+    # when openhop isn't started.
+    try:
+        import service_wiring
+        service_wiring.install_session_end_cleanup(
+            SERVICE_PROXY_PORT, log_file=DEST_DIR / "logs" / "workers.log")
+        from ouc_common import is_openhop_off
+        if is_openhop_off():
+            service_wiring.unwire_own_proxy(SERVICE_PROXY_PORT)
+    except Exception as exc:
+        append_log(DEST_DIR / "logs" / "workers.log", f"could not install session cleanup: {exc}")
+
     # Own taskbar identity: without this, running from source groups the window under
     # pythonw.exe and Windows shows the Python icon instead of the openhop icon.
     try:
@@ -5328,9 +5621,8 @@ def main() -> int:
 
     # Tray icon + notifications (if it can't start, X simply closes the window as before)
     try:
-        from openhop_tray import Tray, apply_first_run_defaults, register_app_identity
+        from openhop_tray import Tray, register_app_identity
         register_app_identity(ico_path)
-        apply_first_run_defaults()
         tray = Tray(api, ico_path, on_open=api.show_window, on_quit=api.quit_app)
         threading.Thread(target=api._night.run, daemon=True).start()
         if tray.start():
@@ -5359,6 +5651,15 @@ def main() -> int:
         _startup_log(f"the window failed: {exc!r}")
         _log_startup_error(exc)
         return 1
+    # If this window was the only thing hosting the local proxy (keeper off/not running),
+    # remove the proxy from OpenCode now that the process is about to exit.
+    try:
+        from ouc_common import is_mutex_held as _mutex_held, MUTEX_KEEPER as _mutex_keeper
+        if not _mutex_held(_mutex_keeper):
+            import service_wiring
+            service_wiring.unwire_own_proxy(SERVICE_PROXY_PORT)
+    except Exception:
+        pass
     _startup_log("closed")
     return 0
 

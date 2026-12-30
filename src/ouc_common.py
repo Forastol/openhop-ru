@@ -17,7 +17,12 @@ from pathlib import Path
 from typing import Iterator
 
 APP_NAME = "openhop"
-VERSION = "4.1.4"
+VERSION = "2.0"
+# Upstream openhop version this build is based on. openhop.cfd checks the version in User-Agent
+# ("openhop/4.1.4") and refuses the ranking with HTTP 426 update_required (plus a "please update"
+# notice) for anything older. The Russian build shows VERSION ("2.0") in the UI but talks to the
+# official server as its upstream protocol version, so the ranking and notices keep working.
+SERVER_VERSION = "4.1.4"
 BRAND = "openhop"
 # Before 3.0 the app was called "Opencode Unlimited". These names are only used to migrate old installs
 # and to recognise (and clean up) what an old version left behind.
@@ -627,22 +632,31 @@ def _setting_str(value) -> str:
     return str(value or "").lower()
 
 
-def apply_warp_mode(scope: str | None = None, warp_bin: str | None = None) -> None:
+def apply_warp_mode(scope: str | None = None, warp_bin: str | None = None,
+                    protocol: str | None = None) -> None:
     """Put WARP into the operation mode (and protocol) the given scope needs. Does not connect.
 
     Only writes what is different: every write is a "settings change" for WARP, which drops the tunnel
     (status "Disconnected, Reason: Settings Changed") even when the value was already right.
+
+    `protocol` forces a specific tunnel protocol (used by the automatic MASQUE <-> WireGuard
+    fallback).  When App-Only ("isolated") is asked to fall back to WireGuard, WARP's proxy
+    mode doesn't support it, so the operation mode becomes full TUN instead of failing to connect.
     """
     scope = scope or current_warp_scope()
+    want_protocol = (protocol or preferred_warp_protocol(scope)).lower().strip()
+    if want_protocol not in ("masque", "wireguard"):
+        want_protocol = preferred_warp_protocol(scope)
     cur = warp_settings(warp_bin=warp_bin)
     mode_now = _setting_str(cur.get("operation_mode"))
-    if scope == "isolated":
+    if scope == "isolated" and want_protocol == "masque":
         ensure_warp_protocol("masque", warp_bin=warp_bin)
         if str(cur.get("proxy_port", "")) != str(WARP_PROXY_PORT):
             run_warp(["proxy", "port", str(WARP_PROXY_PORT)], warp_bin=warp_bin)
         if mode_now != "proxy":
             run_warp(["mode", "proxy"], warp_bin=warp_bin)
     else:
+        ensure_warp_protocol(want_protocol, warp_bin=warp_bin)
         if mode_now != "warp":
             run_warp(["mode", "warp"], warp_bin=warp_bin)
 
@@ -1276,69 +1290,184 @@ def fetch_opencode_aaaa_pool() -> list[str]:
     return sorted(pool)
 
 
+KEY_ROTATE_INTERVAL = 90.0   # rotate-keys every so often, not on every reconnect: endpoint reset is enough
+HOP_POLL_SECONDS = 0.4       # status polling while the tunnel connects (was 1.5 s)
+HOP_CONNECT_TIMEOUT = 10.0   # first connect wait (was 8 x 1.5 s)
+HOP_FINAL_TIMEOUT = 12.0     # wait for the explicit re-connect after a fallback (was 45 s)
+PROTOCOL_FALLBACK_CONNECT_TIMEOUT = 5.0
+PROTOCOL_FALLBACK_FINAL_TIMEOUT = 6.0
+PROTOCOL_FALLBACK_SECONDS = 1800.0
+_hop_state = {"last_ip": "", "keys_at": 0.0}
+# When MASQUE (or WireGuard) can't connect, openhop remembers the working fallback protocol for a while
+# so the next hop doesn't sit through the same failing wait again.
+_protocol_fallback = {"protocol": "", "until": 0.0}
+
+
+def alternate_warp_protocol(warp_bin: str | None = None, scope: str | None = None) -> str:
+    """Return the protocol to try when the preferred one failed."""
+    pref = preferred_warp_protocol(scope)
+    current = ""
+    try:
+        current = (get_warp_protocol(warp_bin=warp_bin) or "").lower().strip()
+    except Exception:
+        current = ""
+    base = current or pref
+    return "wireguard" if base != "wireguard" else "masque"
+
+
+def protocol_fallback_allowed() -> bool:
+    try:
+        raw = json.loads((DEST_DIR / "app_settings.json").read_text(encoding="utf-8"))
+        return bool(raw.get("warp_protocol_fallback", True)) if isinstance(raw, dict) else True
+    except Exception:
+        return True
+
+
+def protocol_fallback_choice() -> str:
+    """Protocol currently remembered as fallback ('' when the preferred one is in use)."""
+    try:
+        if _protocol_fallback.get("protocol") and float(_protocol_fallback.get("until", 0) or 0) > time.time():
+            return str(_protocol_fallback.get("protocol") or "")
+    except Exception:
+        pass
+    return ""
+
+
+def reset_warp_protocol_choice() -> None:
+    """Forget a remembered fallback protocol (used when the user re-enables protocol fallback)."""
+    try:
+        _protocol_fallback.update(protocol="", until=0.0)
+    except Exception:
+        pass
+
+
 def hop_once(warp_bin: str, max_reg_tries: int = 3) -> str:
-    """Perform one WARP rotation and return the new external IPv6 ('' when it failed)."""
-    new_ip = _hop_once_inner(warp_bin, max_reg_tries)
+    """Perform one WARP rotation and return the new external IPv6 ('' when it failed).
+
+    If the preferred protocol (MASQUE for App-Only, WireGuard for full TUN) can't connect,
+    try the alternate protocol once with shorter timeouts instead of waiting minutes.
+    """
+    now = time.time()
+    start_proto = ""
+    fb = _protocol_fallback
+    try:
+        preferred = preferred_warp_protocol()
+    except Exception:
+        preferred = "masque"
+    if fb.get("protocol") and float(fb.get("until", 0) or 0) > now and fb.get("protocol") != preferred:
+        start_proto = str(fb.get("protocol") or "")
+    new_ip = _hop_once_inner(warp_bin, max_reg_tries, protocol=start_proto or None)
+    if not new_ip and protocol_fallback_allowed():
+        try:
+            base = (start_proto or get_warp_protocol(warp_bin=warp_bin) or preferred).lower().strip()
+            alt = "wireguard" if base != "wireguard" else "masque"
+            if alt != base:
+                try:
+                    from ouc_common import append_log as _append_log
+                    log_path = GUARD_DIR / "guard.log"
+                    _append_log(log_path, f"WARP protocol fallback: {base or 'preferred'} didn't connect, trying {alt}")
+                except Exception:
+                    pass
+                # apply_warp_mode handles isolated (proxy mode) -> WireGuard by switching to full TUN,
+                # because WARP's proxy mode only works over MASQUE.
+                try:
+                    apply_warp_mode(current_warp_scope(), warp_bin=warp_bin, protocol=alt)
+                except Exception:
+                    ensure_warp_protocol(alt, warp_bin=warp_bin)
+                new_ip = _hop_once_inner(
+                    warp_bin, max_reg_tries, protocol=alt,
+                    connect_timeout=PROTOCOL_FALLBACK_CONNECT_TIMEOUT,
+                    final_timeout=PROTOCOL_FALLBACK_FINAL_TIMEOUT,
+                )
+                if new_ip:
+                    _protocol_fallback.update(protocol=alt, until=time.time() + PROTOCOL_FALLBACK_SECONDS)
+        except Exception:
+            pass
     if new_ip:
+        if _protocol_fallback.get("protocol") and not start_proto:
+            # The preferred protocol worked: forget an older fallback after a while.
+            if time.time() >= float(_protocol_fallback.get("until", 0) or 0):
+                _protocol_fallback.update(protocol="", until=0.0)
+        if new_ip == _hop_state.get("last_ip"):
+            # The light reconnect gave the same address: force key rotation before the next attempt.
+            _hop_state["keys_at"] = 0.0
+        _hop_state["last_ip"] = new_ip
         bump_egress_epoch()
     return new_ip
 
 
-def _hop_once_inner(warp_bin: str, max_reg_tries: int = 3) -> str:
-    # 1. Gentle non-destructive rotation first: rotate cryptographic keys & reset endpoint.
-    # This forces Cloudflare Anycast to negotiate a new peer session WITHOUT wiping the account/device registration!
-    run_warp(["tunnel", "rotate-keys"], warp_bin=warp_bin)
-    run_warp(["tunnel", "endpoint", "reset"], warp_bin=warp_bin)
-    run_warp(["disconnect"], warp_bin=warp_bin)
-    time.sleep(1.0)
-    run_warp(["connect"], warp_bin=warp_bin)
+def _hop_once_inner(warp_bin: str, max_reg_tries: int = 3, protocol: str | None = None,
+                    connect_timeout: float = HOP_CONNECT_TIMEOUT,
+                    final_timeout: float = HOP_FINAL_TIMEOUT) -> str:
+    # 1. Gentle non-destructive rotation first: reset endpoint + reconnect. rotate-keys is only needed
+    # now and then (or when the same address came back): it forces Cloudflare Anycast to negotiate a
+    # new peer session WITHOUT wiping the account/device registration, but costs extra seconds per hop.
+    now = time.time()
+    keys_at = float(_hop_state.get("keys_at", 0) or 0)
+    if not keys_at or now - keys_at >= KEY_ROTATE_INTERVAL:
+        run_warp(["tunnel", "rotate-keys"], warp_bin=warp_bin, timeout=8.0)
+        _hop_state["keys_at"] = time.time()
+    run_warp(["tunnel", "endpoint", "reset"], warp_bin=warp_bin, timeout=8.0)
+    run_warp(["disconnect"], warp_bin=warp_bin, timeout=8.0)
+    time.sleep(0.5)
+    run_warp(["connect"], warp_bin=warp_bin, timeout=8.0)
 
     leaks = 0
-    for _ in range(8):
-        time.sleep(1.5)
-        connected, _, _ = warp_status(warp_bin)
+    connected, raw_status = False, ""
+    deadline = time.time() + float(connect_timeout)
+    while time.time() < deadline:
+        time.sleep(HOP_POLL_SECONDS)
+        connected, _, raw_status = warp_status(warp_bin)
         if connected:
-            v6 = get_egress_v6(timeout=5.0)
+            v6 = get_egress_v6(timeout=3.0)
             if v6:
                 return v6
             if warp_path_leaking(max_age=30):
                 # "Connected", but traffic leaves with the real IP. Waiting won't fix it: reconnect.
                 leaks += 1
                 if leaks in (2, 5):
-                    run_warp(["disconnect"], warp_bin=warp_bin)
-                    time.sleep(1.0)
-                    run_warp(["connect"], warp_bin=warp_bin)
+                    run_warp(["disconnect"], warp_bin=warp_bin, timeout=6.0)
+                    time.sleep(0.4)
+                    run_warp(["connect"], warp_bin=warp_bin, timeout=6.0)
                 continue
             local_v6 = get_warp_local_v6()
             if local_v6 and is_cloudflare_v6(local_v6):
                 return local_v6
+            continue
+        raw_lower = (raw_status or "").lower()
+        if "registration missing" in raw_lower or "not registered" in raw_lower:
+            break   # needs a new registration: no point in waiting out the connect timeout
 
     # 2. Only if the client is not connected AND registration is explicitly missing:
-    connected, _, raw_status = warp_status(warp_bin)
     raw_lower = (raw_status or "").lower()
     if not connected and ("registration missing" in raw_lower or "not registered" in raw_lower):
         registered = False
         for attempt in range(max_reg_tries):
-            rc, _ = run_warp(["registration", "new"], warp_bin=warp_bin)
+            rc, _ = run_warp(["registration", "new"], warp_bin=warp_bin, timeout=10.0)
             if rc == 0:
                 registered = True
                 break
-            time.sleep(4)
+            time.sleep(2.0)
         if not registered:
             return ""
+        connected, raw_status = False, ""
 
-    apply_warp_mode(current_warp_scope(), warp_bin=warp_bin)
-    run_warp(["connect"], warp_bin=warp_bin)
+    try:
+        apply_warp_mode(current_warp_scope(), warp_bin=warp_bin, protocol=protocol)
+    except TypeError:
+        # Older/patched callers may only accept (scope, warp_bin)=.
+        apply_warp_mode(current_warp_scope(), warp_bin=warp_bin)
+    run_warp(["connect"], warp_bin=warp_bin, timeout=8.0)
 
     # MASQUE in proxy mode can sit in "Connecting" (e.g. "Validating SOCKS proxy configuration") for a while.
-    # Giving up then made the next try rotate the keys again and start the handshake over, so the
-    # reports showed "tunnel repair failed" several times in a row. Wait longer while it's still connecting.
+    # Poll quickly instead of sleeping 2 s at a time; give up after final_timeout (or sooner when the
+    # client is no longer even trying to connect).
     started = time.time()
     while True:
-        time.sleep(2)
+        time.sleep(0.5)
         connected, _, raw = warp_status(warp_bin)
         if connected:
-            v6 = get_egress_v6(timeout=5.0)
+            v6 = get_egress_v6(timeout=3.0)
             if v6:
                 return v6
             local_v6 = get_warp_local_v6()
@@ -1346,7 +1475,7 @@ def _hop_once_inner(warp_bin: str, max_reg_tries: int = 3) -> str:
                 return local_v6
         waited = time.time() - started
         still_connecting = "connecting" in (raw or "").lower()
-        if waited >= 45 or (waited >= 16 and not still_connecting):
+        if waited >= float(final_timeout) or (waited >= 5.0 and not still_connecting):
             return ""
 
 

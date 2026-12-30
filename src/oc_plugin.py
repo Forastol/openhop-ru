@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 from pathlib import Path
 
@@ -26,13 +25,13 @@ MARK = "openhop-plugin"     # in package.json: a folder without it isn't ours an
 PACKAGE = """{
   "name": "openhop-plugin",
   "version": "1.0.0",
-  "description": "openhop inside OpenCode (https://openhop.cfd)",
+  "description": "openhop inside OpenCode",
   "type": "module",
   "exports": { ".": "./index.js", "./gui-experimental": "./gui/plugin.toml" }
 }
 """
 
-SERVER_JS = r"""// openhop: keeps a chat going when OpenCode's free limit cuts it off. https://openhop.cfd
+SERVER_JS = r"""// openhop: keeps a chat going when OpenCode's free limit cuts it off.
 import fs from "node:fs"
 import net from "node:net"
 import os from "node:os"
@@ -185,7 +184,7 @@ description = "Keeps your chats going at the free limit."
 capabilities = ["server-rpc"]
 """
 
-GUI_JS = r"""// openhop inside OpenCode. https://openhop.cfd
+GUI_JS = r"""// openhop inside OpenCode.
 const plugin = require("@opencode/plugin")
 const ui = require("@opencode/ui")
 
@@ -213,7 +212,6 @@ module.exports = plugin.defineWindow((ctx) => {
   const changed = ctx.CreateSignal()
   let state = { phase: "gone", held: [] }
   let shown = ""
-  let brand = true // the switch in openhop's settings
   let moving = "" // the chat being moved to a new one
   let asked = 0 // when "New IP" was pressed, until a newer address arrives
 
@@ -221,13 +219,12 @@ module.exports = plugin.defineWindow((ctx) => {
     if (!Server.IsLive() || !Server.IsLocal() || !Composer.Active()) return
     const got = await call("state")
     state = got.phase ? got : { phase: "gone", held: [] }
-    if (got.phase) brand = got.brand !== false
     if (asked && (state.ip_at * 1000 > asked || Date.now() - asked > 90000)) asked = 0
     redraw()
   }
 
   function redraw() {
-    const now = JSON.stringify([state.phase, state.held, state.closed, moving, state.n, state.max, state.back, asked > 0, brand,
+    const now = JSON.stringify([state.phase, state.held, state.closed, moving, state.n, state.max, state.back, asked > 0,
       state.phase === "ok" ? age() : ""])
     if (now === shown) return
     shown = now
@@ -286,13 +283,8 @@ module.exports = plugin.defineWindow((ctx) => {
   ctx.AddSlot({
     id: "bar",
     at: "composer.before",
-    render: (view, props) => view.Memo("bar", [props.sessionId || "", changed.Version(), t("on"), props.draft, view.dark,
-      props.draft ? Images.State(word(view.dark)).status : ""].join(), () => {
-      const line = status(view, props)
-      if (!props.draft || !brand) return line
-      const up = line ? 30 : 0
-      return ui.box({ w: "full", h: up }, [cover(view, up), line].filter(Boolean))
-    }),
+    render: (view, props) => view.Memo("bar", [props.sessionId || "", changed.Version(), t("on"), props.draft, view.dark].join(),
+      () => status(view, props)),
   })
 
   function status(view, props) {
@@ -326,15 +318,6 @@ module.exports = plugin.defineWindow((ctx) => {
         act("renew")
       }), asked > 0)])
   }
-
-  // The start screen: openhop.cfd over OpenCode's own big word. That word always sits right above the message box, so
-  // a patch with the window's background covers it and ours is drawn there, as faint as theirs.
-  const WORD = "/*WORDMARK*/"
-  const words = {}
-  const word = (dark) => words[dark] || (words[dark] = Images.FromSvg(WORD.replace(/INK/g, dark ? "#fff" : "#000")))
-  const cover = (view, up) => ui.col({ key: "word", pin: { left: 0, right: 0, bottom: up }, h: 124, pb: 18, fill: "bg-base",
-    align: "center", justify: "end" }, [
-    ui.image({ image: word(view.dark), w: "78%", maxW: 546, h: 98, fit: "contain", label: "openhop.cfd" })])
 
   // ------------------------------------------------------------------ "Edit project" in a chat's right-click menu
   // OpenCode's own page can't be opened by a plugin, so this edits the same things in a small dialog.
@@ -498,17 +481,8 @@ M43 38h9q28 0 28 28v22H63V66q0-11-11-11h-9z"/></svg>
 """
 
 
-def _wordmark() -> str:
-    """The same drawing as in older versions of OpenCode (desktop_brand), as one picture. INK = white or black."""
-    from desktop_brand import wordmark_svgs
-    base, strong, width = wordmark_svgs()
-    inner = [re.sub(r"^<svg[^>]*>|</svg>$", "", svg) for svg in (base, strong)]
-    return (f"<svg xmlns='http://www.w3.org/2000/svg' width='{width * 6}' height='252' viewBox='0 0 {width} 42' fill='INK'>"
-            f"<g opacity='.075'>{inner[0]}</g><g opacity='.15'>{inner[1]}</g></svg>").replace('"', "'")
-
-
 def files() -> dict[str, str]:
-    out = {"package.json": PACKAGE, "index.js": SERVER_JS, "gui/plugin.toml": GUI_TOML, "gui/init.js": GUI_JS.replace("/*WORDMARK*/", _wordmark()),
+    out = {"package.json": PACKAGE, "index.js": SERVER_JS, "gui/plugin.toml": GUI_TOML, "gui/init.js": GUI_JS,
            "gui/icons/mark.svg": ICON_MARK}
     out.update({f"gui/locales/{lang}.json": text for lang, text in LOCALES.items()})
     return out

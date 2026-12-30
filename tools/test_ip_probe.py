@@ -99,14 +99,15 @@ first = st["sid"]
 
 v, note, took = run("spent", ip_addr="2.2.2.2")
 c = calls()
-check("used-up IP -> spent, with when it comes back", v == "spent" and "back around" in note, f"{v} {note}")
+check("used-up IP -> spent, with when it comes back",
+      v == "spent" and ("back around" in note or "вернутся примерно" in note), f"{v} {note}")
 check("second test reuses the same test chat", c[-1][c[-1].index("--session") + 1] == first, str(c[-1]))
 
 back = int((time.time() + 5 * 3600) * 1000)
 v1, _, _ = run("spent", ip_addr="3.3.3.3", back_ms=back)
 v2, note2, _ = run("spent", ip_addr="4.4.4.4", back_ms=back)
 check("two different IPs, same 'back at' -> it's the test chat's own limit: unknown", v1 == "spent" and v2 == "unknown"
-      and "test chat itself" in note2, f"{v1} {v2} {note2}")
+      and ("test chat itself" in note2 or "ограничен сам тестовый чат" in note2), f"{v1} {v2} {note2}")
 run("works")
 c = calls()
 check("...and the next test makes a new test chat", "--archived" in c[-1] and "--session" not in c[-1], str(c[-1]))

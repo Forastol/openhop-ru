@@ -230,7 +230,7 @@ def new_walls() -> list[str]:
 def _shown() -> dict:
     """The app's switches for what openhop changes inside OpenCode: its name on the start screen, the limit card."""
     raw = _read(DEST_DIR / "app_settings.json")
-    return {"brand": raw.get("desktop_brand") is not False, "hide": raw.get("hide_limit_banner") is not False,
+    return {"brand": False, "hide": raw.get("hide_limit_banner") is True,
             "lang": ui_lang()}
 
 

@@ -52,22 +52,30 @@ RUN_VALUE = "openhop"
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "close_to_tray": True,          # X hides the window to the tray
-    "start_with_windows": True,     # tray starts quietly at login
+    "start_with_windows": False,    # off by default: only starts with Windows when the user turns it on
+    "sign_in_tasks": False,         # "Protect from sign-in": only created when the user turns it on
     "notify_problems": True,
     "notify_hops": True,
     "notify_updates": True,
-    "desktop_brand": True,          # openhop.cfd wordmark on OpenCode Desktop's start screen
+    "desktop_brand": False,         # removed: never puts openhop.cfd on OpenCode's start screen
     "opencode_plugin": True,        # openhop's bar inside OpenCode 2.6+, and chats that wait for a new IP by themselves
-    "opencode_extras": True,        # voice typing button + website/:icon: project icons inside OpenCode Desktop
-    "hide_limit_banner": True,      # hide OpenCode Desktop's "Free limit reached" card (it replaces the chat box)
+    "opencode_extras": False,       # opt-in: microphone button + project icons inside old OpenCode Desktop builds
+    "hide_limit_banner": False,     # opt-in: hide OpenCode Desktop's "Free limit reached" card (edits app.asar)
     "auto_update": False,           # disabled in the Russian build: never download/install the original exe
     "auto_tor": True,               # Zen Guard switches to Tor by itself when WARP's addresses are used up
                                     # (read directly by zen_guard.py; back to WARP after the daily reset)
     "new_chat_on_limit": True,      # a chat at the free limit continues in a new chat (read by zen_guard.py)
+    "aggressive_mode": False,       # faster IP search: shorter pauses and pacing (read by zen_guard.py / pacing.py)
+    "egress_health": True,          # health-scored routing between WARP / Tor / clean / custom proxies (egress_router.py)
+    "egress_fallback_seconds": 4.0, # how long a failed route may be retried before falling back (0.5..30 s)
+    "warp_protocol_fallback": True, # when MASQUE or WireGuard fails, try the other WARP protocol
+    "parallel_warp_profiles": False, # opt-in: cycle several WARP registrations between hops (warp_profiles.py)
+    "warp_profiles_count": 2,       # how many WARP profiles to keep when parallel_warp_profiles is on (2..4)
+    "ip_quality": True,             # record IP latency/stability quality from probe results (ip_quality.py)
     "turbo": True,                  # openhop Turbo: share/skip exits already used up today (read by turbo.py)
     "share_usage": True,            # the anonymous daily summary (read by usage_stats.py)
     "tray_tip_shown": False,        # one-time "still running in the tray" tip
-    "autostart_configured": False,  # first-run default applied
+    "safety_migration_v2": False,   # one-time cleanup: old builds enabled startup and app.asar edits on their own
     "language": "auto",             # auto (Russian in this build) | ru | en | es
     "window_rect": [],              # last normal (not maximized) window bounds, physical px: [l, t, r, b]
     "window_maximized": False,      # the window was maximized when last moved, resized or closed
@@ -155,14 +163,18 @@ def autostart_enabled() -> bool:
 def set_autostart(enable: bool) -> bool:
     try:
         import winreg
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
-            if enable:
+        if enable:
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
                 winreg.SetValueEx(k, RUN_VALUE, 0, winreg.REG_SZ, _autostart_command())
-            else:
-                try:
-                    winreg.DeleteValue(k, RUN_VALUE)
-                except FileNotFoundError:
-                    pass
+        else:
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+                    try:
+                        winreg.DeleteValue(k, RUN_VALUE)
+                    except FileNotFoundError:
+                        pass
+            except FileNotFoundError:
+                pass
         save_setting("start_with_windows", enable)
         return True
     except Exception as exc:
@@ -170,15 +182,42 @@ def set_autostart(enable: bool) -> bool:
         return False
 
 
+def delete_sign_in_tasks() -> None:
+    """Remove the logon tasks older builds created for the background workers."""
+    try:
+        from ouc_common import OLD_TASK_GUARD, OLD_TASK_KEEPER, TASK_GUARD, TASK_KEEPER, run_hidden
+        for task in (TASK_KEEPER, TASK_GUARD, OLD_TASK_KEEPER, OLD_TASK_GUARD):
+            try:
+                run_hidden(["schtasks", "/Delete", "/TN", task, "/F"], timeout=8.0)
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
 def apply_first_run_defaults() -> None:
-    """Apply the default 'start with Windows' choice once; afterwards only the user changes it.
-    Also refresh the command if the app moved (e.g. a new exe in another folder)."""
+    """Upgrade old installs once and keep the Windows startup entry in line with an explicit choice.
+
+    Older builds turned 'start with Windows', the logon tasks and OpenCode's app.asar changes on by
+    themselves. On the first start after this update they are all switched off once; after that they
+    only come back when the user turns them on in the app. If the app moved, the Run command is
+    refreshed, but only when the user had already chosen to start with Windows.
+    """
     s = load_settings()
-    if not s["autostart_configured"]:
-        set_autostart(bool(s["start_with_windows"]))
-        save_setting("autostart_configured", True)
-    elif s["start_with_windows"] and autostart_enabled():
-        set_autostart(True)
+    if not s.get("safety_migration_v2"):
+        for key in ("start_with_windows", "desktop_brand", "hide_limit_banner", "opencode_extras", "sign_in_tasks"):
+            save_setting(key, False)
+        set_autostart(False)              # deletes the HKCU Run entry and saves start_with_windows=False
+        delete_sign_in_tasks()
+        try:                              # put OpenCode's own files back if an older build patched app.asar
+            import desktop_brand
+            desktop_brand.restore_all()
+        except Exception:
+            pass
+        save_setting("safety_migration_v2", True)
+        return
+    if s.get("start_with_windows"):
+        set_autostart(True)               # refresh the path if the exe moved (the user chose this)
 
 
 # ---------------------------------------------------------------- tray

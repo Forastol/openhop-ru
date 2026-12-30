@@ -322,7 +322,8 @@ def save_post_update_report(report: dict, *, original: bool = False) -> None:
 
 
 def cleanup_old() -> None:
-    """Delete the previous exe left by an update (it can't be deleted while it was still running)."""
+    """Delete the previous exe left by an update (it can't be deleted while it was still running) and
+    stale update-download leftovers in update\\. Safe to call at startup and from housekeeping."""
     if not frozen():
         return
     old = Path(sys.executable + ".old")
@@ -333,6 +334,18 @@ def cleanup_old() -> None:
     staged = _read_staged()
     if staged and staged.get("sha256") == own_sha():
         _clean_staged()  # this exe *is* the staged one: done
+    try:
+        if UPDATE_DIR.is_dir():
+            stale = list(UPDATE_DIR.glob("*.part")) + list(UPDATE_DIR.glob("*.tmp"))
+            if not AUTO_UPDATES_ENABLED or (staged and staged.get("sha256") == own_sha()):
+                stale += [STAGED_EXE, STAGED_META]
+            for p in stale:
+                try:
+                    p.unlink(missing_ok=True)
+                except OSError:
+                    pass
+    except Exception:
+        pass
 
 
 def install(args: list[str] | None = None) -> tuple[bool, str]:

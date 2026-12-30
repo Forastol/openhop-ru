@@ -101,26 +101,48 @@ class TestSignInTasks(unittest.TestCase):
         self.assertEqual(start.call_args.args[0], [EXE, "--worker", "guard"])
         self.assertNotIn("/Run", [a for c in run.call_args_list for a in c.args[0]])
 
-    def test_startup_points_stale_tasks_at_this_exe(self):
+    def test_startup_points_stale_tasks_at_this_exe_only_when_enabled(self):
+        import openhop_tray
         api = SimpleNamespace(toggle_autostart=MagicMock(return_value={"ok": True}))
         f, e = frozen()
         with f, e, patch.object(app, "append_log") as log, \
+                patch.object(openhop_tray, "load_settings", return_value={"sign_in_tasks": True}), \
                 patch.object(app, "_task_is_current", side_effect=lambda n: n != "guard"):
             app.AvatarControlApi._repair_sign_in_tasks(api)
         api.toggle_autostart.assert_called_once_with(True)
         self.assertIn("guard", log.call_args.args[1])
 
         api.toggle_autostart.reset_mock()
-        with f, e, patch.object(app, "_task_is_current", return_value=True):
+        with f, e, patch.object(openhop_tray, "load_settings", return_value={"sign_in_tasks": True}), \
+                patch.object(app, "_task_is_current", return_value=True):
             app.AvatarControlApi._repair_sign_in_tasks(api)
         with patch.object(app, "_task_is_current", return_value=False):   # running from source: hands off
             app.AvatarControlApi._repair_sign_in_tasks(api)
         api.toggle_autostart.assert_not_called()
 
+    def test_startup_removes_leftover_tasks_when_the_switch_is_off(self):
+        import openhop_tray
+        api = SimpleNamespace(toggle_autostart=MagicMock(return_value={"ok": True}))
+        f, e = frozen()
+        with f, e, patch.object(app, "append_log"), \
+                patch.object(openhop_tray, "load_settings", return_value={"sign_in_tasks": False}), \
+                patch.object(app, "_task_exists", return_value=True), \
+                patch.object(app, "run_hidden", return_value=SimpleNamespace(returncode=0, stderr="")) as run:
+            app.AvatarControlApi._repair_sign_in_tasks(api)
+        api.toggle_autostart.assert_not_called()
+        self.assertEqual(run.call_count, 2)   # both logon tasks deleted
+        with f, e, patch.object(openhop_tray, "load_settings", return_value={"sign_in_tasks": False}), \
+                patch.object(app, "_task_exists", return_value=False), \
+                patch.object(app, "run_hidden") as run:
+            app.AvatarControlApi._repair_sign_in_tasks(api)
+        run.assert_not_called()
+
     def test_new_tasks_run_this_exe(self):
+        import openhop_tray
         exe = r"C:\Users\O'Brien\openhop.exe"
         f, e = frozen(exe)
         with f, e, patch.object(app, "_deploy_scripts_and_shims"), \
+                patch.object(openhop_tray, "save_setting") as save, \
                 patch.object(app, "run_hidden", return_value=SimpleNamespace(returncode=0, stderr="")) as run:
             self.assertTrue(app.AvatarControlApi.toggle_autostart(SimpleNamespace(), True)["ok"])
         scripts = [c.args[0][-1] for c in run.call_args_list]
@@ -128,6 +150,54 @@ class TestSignInTasks(unittest.TestCase):
         self.assertIn("-Execute 'C:\\Users\\O''Brien\\openhop.exe' -Argument '--worker keeper'", scripts[0])
         self.assertIn("-Argument '--worker guard'", scripts[1])
         self.assertNotIn("python", " ".join(scripts).lower())
+        save.assert_called_once_with("sign_in_tasks", True)
+
+    def test_switching_off_forgets_the_switch_and_deletes_tasks(self):
+        import openhop_tray
+        f, e = frozen()
+        with f, e, patch.object(openhop_tray, "save_setting") as save, \
+                patch.object(app, "run_hidden", return_value=SimpleNamespace(returncode=0, stderr="")) as run:
+            self.assertTrue(app.AvatarControlApi.toggle_autostart(SimpleNamespace(), False)["ok"])
+        save.assert_called_once_with("sign_in_tasks", False)
+        self.assertEqual(run.call_count, 2)
+
+    def test_defaults_do_not_start_with_windows_or_patch_opencode(self):
+        import openhop_tray
+        for key in ("start_with_windows", "sign_in_tasks", "desktop_brand", "opencode_extras", "hide_limit_banner"):
+            self.assertFalse(openhop_tray.DEFAULT_SETTINGS[key], key)
+        self.assertFalse(openhop_tray.DEFAULT_SETTINGS["auto_update"])
+
+    def test_migration_turns_old_autostart_and_patches_off_once(self):
+        import openhop_tray
+        calls = []
+        with patch.object(openhop_tray, "load_settings", return_value={"safety_migration_v2": False}), \
+                patch.object(openhop_tray, "save_setting", side_effect=lambda k, v: calls.append((k, v))), \
+                patch.object(openhop_tray, "set_autostart", side_effect=lambda v: calls.append(("set_autostart", v))), \
+                patch.object(openhop_tray, "delete_sign_in_tasks") as del_tasks, \
+                patch("desktop_brand.restore_all", return_value=(True, "")) as restore:
+            openhop_tray.apply_first_run_defaults()
+        self.assertIn(("set_autostart", False), calls)
+        self.assertIn(("sign_in_tasks", False), calls)
+        self.assertIn(("desktop_brand", False), calls)
+        self.assertIn(("hide_limit_banner", False), calls)
+        self.assertIn(("opencode_extras", False), calls)
+        self.assertIn(("safety_migration_v2", True), calls)
+        del_tasks.assert_called_once()
+        restore.assert_called_once()
+
+        # After the migration, old autostart stays off; only an explicit user choice is refreshed.
+        calls.clear()
+        with patch.object(openhop_tray, "load_settings", return_value={"safety_migration_v2": True}), \
+                patch.object(openhop_tray, "set_autostart", side_effect=lambda v: calls.append(("set_autostart", v))), \
+                patch.object(openhop_tray, "delete_sign_in_tasks") as del_tasks2:
+            openhop_tray.apply_first_run_defaults()
+        self.assertEqual(calls, [])
+        del_tasks2.assert_not_called()
+        with patch.object(openhop_tray, "load_settings",
+                          return_value={"safety_migration_v2": True, "start_with_windows": True}), \
+                patch.object(openhop_tray, "set_autostart", side_effect=lambda v: calls.append(("set_autostart", v))):
+            openhop_tray.apply_first_run_defaults()
+        self.assertEqual(calls, [("set_autostart", True)])
 
 
 if __name__ == "__main__":

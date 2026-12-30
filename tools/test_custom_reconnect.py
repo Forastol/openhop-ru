@@ -131,7 +131,8 @@ class OwnConnectionStatusTests(unittest.TestCase):
         with patch.object(app, "_recent_wall_times", return_value=[]):
             health = self.health("custom", "custom_auth")
         self.assertEqual(health["status"], "bad")
-        self.assertTrue(any("login" in issue["title"] or "credenciales" in issue["title"] for issue in health["issues"]))
+        self.assertTrue(any(word in issue["title"] for issue in health["issues"]
+                            for word in ("login", "credenciales", "отклонил вход")))
         self.assertNotIn("warp", str(health).lower())
 
     def test_vpn_quota_points_to_the_vpn_app(self):
@@ -183,7 +184,8 @@ class OwnConnectionStatusTests(unittest.TestCase):
         now = int(time.time())
         state = {"failed_hops": 2, "last_ok_hop": now - 10, "custom_reconnect": {"at": now - 10, "status": "chat_retry"}}
         with (patch.object(guard, "_egress_mode", return_value="custom"), patch.object(guard, "_save_state"),
-              patch.object(guard, "append_log"), patch.object(guard, "_usage")):
+              patch.object(guard, "append_log"), patch.object(guard, "_usage"),
+              patch.object(guard, "_aggressive_enabled", return_value=False)):
             self.assertTrue(guard._note_wall(state, now))
         self.assertEqual(state["custom_reconnect"]["status"], "limited")
         self.assertEqual(state["backoff_until"], now + guard.BACKOFF_SECONDS)

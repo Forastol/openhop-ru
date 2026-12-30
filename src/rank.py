@@ -29,7 +29,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from ouc_common import DEST_DIR, GUARD_STATE_FILE, L, VERSION, append_log, opencode_db_path
+from ouc_common import DEST_DIR, GUARD_STATE_FILE, L, SERVER_VERSION, VERSION, append_log, opencode_db_path
 
 RANK_URL = "https://openhop.cfd/api/rank"
 RANK_DIR = DEST_DIR / "rank"
@@ -147,7 +147,8 @@ def _forget_local() -> None:
 # ---------------------------------------------------------------- HTTP
 def _call(method: str, path: str, body: dict | None = None, auth: bool = True, timeout: float = 20.0) -> dict:
     """{"ok": True, ...} or {"ok": False, "code": "...", "message": "..."}; never raises."""
-    headers = {"User-Agent": f"openhop/{VERSION}", "Accept": "application/json"}
+    # openhop.cfd gates the ranking on this version: older than 4.1.4 gets HTTP 426 update_required.
+    headers = {"User-Agent": f"openhop/{SERVER_VERSION}", "Accept": "application/json"}
     data = None
     if body is not None:
         data = json.dumps(body, separators=(",", ":")).encode("utf-8")

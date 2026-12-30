@@ -31,7 +31,7 @@ import time
 import urllib.request
 from urllib.parse import urlsplit
 
-from ouc_common import DEST_DIR, VERSION, append_log
+from ouc_common import DEST_DIR, SERVER_VERSION, VERSION, append_log
 
 NOTICES_URL = "https://openhop.cfd/api/notices/live"
 LEGACY_NOTICES_URL = "https://openhop.cfd/api/notices"
@@ -186,7 +186,7 @@ def _vtuple(v: str) -> tuple[int, ...]:
     return tuple(int(p) for p in v.split(".")) if v else ()
 
 
-def _for_version(item: dict, version: str = VERSION) -> bool:
+def _for_version(item: dict, version: str = SERVER_VERSION) -> bool:
     cur = _vtuple(_ver(version) or "0")
     lo, hi = item.get("min_version", ""), item.get("max_version", "")
     return (not lo or cur >= _vtuple(lo)) and (not hi or cur <= _vtuple(hi))
@@ -267,7 +267,9 @@ def next_wait(ok: bool, fails: int, hint: int = REFRESH_EVERY, rand: float | Non
 
 
 def _download(url: str, timeout: float, limit: int = MAX_BYTES, extra: dict | None = None) -> dict:
-    req = urllib.request.Request(url, headers={"User-Agent": f"openhop/{VERSION}", "Accept": "application/json"})
+    # The live endpoint filters notices by this version; the Russian build speaks as its upstream base
+    # version (SERVER_VERSION), otherwise openhop.cfd sends the "Update openhop to use the ranking" banner.
+    req = urllib.request.Request(url, headers={"User-Agent": f"openhop/{SERVER_VERSION}", "Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         if resp.status != 200 or urlsplit(resp.geturl())[:2] != urlsplit(url)[:2]:
             raise ValueError(f"unexpected answer ({resp.status})")
@@ -342,7 +344,7 @@ def _maint_key(m: dict) -> str:
 
 
 # ---------------------------------------------------------------- what the app shows
-def current(version: str = VERSION) -> dict:
+def current(version: str = SERVER_VERSION) -> dict:
     """What the window should show right now (already localized, filtered and with dismissals applied)."""
     data = _cached()
     lang = ui_language()
@@ -366,7 +368,7 @@ def current(version: str = VERSION) -> dict:
     return {"maintenance": m, "notices": notices, "lang": lang}
 
 
-def blocked(version: str = VERSION) -> bool:
+def blocked(version: str = SERVER_VERSION) -> bool:
     """True while maintenance says openhop must not rotate (read by Zen Guard every tick)."""
     m = current(version)["maintenance"]
     return m["mode"] == "block" or (m["mode"] == "block_soft" and not m.get("overridden"))

@@ -108,7 +108,7 @@ class Panel(unittest.TestCase):
                 recent_errors=[], probe={"code": "ok", "ok": True}, warp_service="running", last_hop=int(now) - 30,
                 refused_chats={"ses_a": now - 10})
         self.assertEqual(h["status"], "warn", h)
-        self.assertRegex(h["sub"], "new chat|chat nuevo")
+        self.assertRegex(h["sub"], "new chat|chat nuevo|новый чат")
         self.assertNotIn("rescue_stuck", self.fixes(h))
 
     def test_long_hunt_says_so(self):

@@ -234,10 +234,88 @@ def start_portable_tor() -> tuple[bool, str]:
         if test_socks5_alive(TOR_DEFAULT_SOCKS_PORT):
             return True, L(f"Tor started on 127.0.0.1:{TOR_DEFAULT_SOCKS_PORT}",
                            f"Tor iniciado en 127.0.0.1:{TOR_DEFAULT_SOCKS_PORT}", f"Tor запущен на 127.0.0.1:{TOR_DEFAULT_SOCKS_PORT}")
+        if proc.poll() is not None:
+            return False, L(
+                f"Tor exited right after starting ({_tor_log_hint()}). Tor may be blocked on this network.",
+                f"Tor se cerró nada más arrancar ({_tor_log_hint()}). Puede que Tor esté bloqueado en esta red.",
+                f"Tor завершился сразу после запуска ({_tor_log_hint()}). Возможно, Tor заблокирован в этой сети.",
+            )
         time.sleep(1.0)
 
-    return False, L(f"Tor started (PID {proc.pid}) but port 9050 didn't answer in time.",
-                    f"Tor arrancó (PID {proc.pid}) pero el puerto 9050 no respondió a tiempo.", f"Tor запущен (PID {proc.pid}), но порт 9050 не ответил вовремя.")
+    return False, L(
+        f"Tor started (PID {proc.pid}) but port 9050 didn't answer in time. Tor may be blocked on this network "
+        f"(ISP/firewall) — try Tor Browser or another connection type.",
+        f"Tor arrancó (PID {proc.pid}) pero el puerto 9050 no respondió a tiempo. Puede que Tor esté bloqueado en esta red "
+        f"(ISP/cortafuegos): prueba Tor Browser u otro tipo de conexión.",
+        f"Tor запущен (PID {proc.pid}), но порт 9050 не ответил вовремя. Возможно, Tor заблокирован в этой сети "
+        f"(провайдер/брандмауэр) — попробуйте Tor Browser или другой тип подключения.",
+    )
+
+
+def _tor_log_hint(limit: int = 120) -> str:
+    """Last meaningful line of Tor's log (plain text, no secrets)."""
+    try:
+        lines = [ln.strip() for ln in TOR_LOG_FILE.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+        for line in reversed(lines[-20:]):
+            low = line.lower()
+            if any(k in low for k in ("problem", "unable", "failed", "blocked", "refused", "warning", "err")):
+                return line[-limit:]
+        return lines[-1][-limit:] if lines else "no log output"
+    except Exception:
+        return "no log output"
+
+
+def tor_status_info() -> dict:
+    """Lightweight Tor state for the UI/health: running, reachable SOCKS and bootstrap progress/blocked hint."""
+    info = {"installed": False, "running": False, "active": False, "bootstrapped": None,
+            "blocked": False, "message": ""}
+    try:
+        info["installed"] = bool(find_tor_exe())
+    except Exception:
+        pass
+    try:
+        info["running"] = bool(is_portable_tor_running())
+    except Exception:
+        pass
+    try:
+        info["active"] = bool(get_active_tor_target())
+    except Exception:
+        pass
+    percent = None
+    log_age = None
+    try:
+        if TOR_LOG_FILE.is_file():
+            log_age = max(0.0, time.time() - TOR_LOG_FILE.stat().st_mtime)
+            data = TOR_LOG_FILE.read_text(encoding="utf-8", errors="replace")[-12000:]
+            import re as _re
+            found = _re.findall(r"Bootstrapped\s+(\d+)%", data)
+            if found:
+                percent = int(found[-1])
+    except Exception:
+        pass
+    info["bootstrapped"] = percent
+    blocked = False
+    low = ""
+    try:
+        if TOR_LOG_FILE.is_file():
+            low = TOR_LOG_FILE.read_text(encoding="utf-8", errors="replace")[-4000:].lower()
+    except Exception:
+        pass
+    if any(k in low for k in ("problem bootstrapping", "proxy client: unable to connect", "network is unreachable")):
+        blocked = True
+    # Bootstrapping is normal and can take a while; only call it blocked when the log has gone quiet.
+    if info["running"] and not info["active"] and percent is not None and percent < 100 and (log_age is None or log_age > 20.0):
+        blocked = True
+    info["blocked"] = blocked
+    if blocked:
+        info["message"] = L(
+            f"Tor can't finish connecting ({_tor_log_hint()}). Tor may be blocked on this network — try Tor Browser or another connection type.",
+            f"Tor no termina de conectar ({_tor_log_hint()}). Puede que Tor esté bloqueado en esta red: prueba Tor Browser u otro tipo de conexión.",
+            f"Tor не может завершить подключение ({_tor_log_hint()}). Возможно, Tor заблокирован в этой сети — попробуйте Tor Browser или другой тип подключения.",
+        )
+    elif info["running"] and not info["active"]:
+        info["message"] = L("Tor is starting (bootstrapping)…", "Tor está arrancando (bootstrap)…", "Tor запускается (бутстрап)…")
+    return info
 
 
 def stop_portable_tor() -> tuple[bool, str]:
@@ -428,12 +506,15 @@ def clear_tor_exclude_exits() -> bool:
     return _reset_exclude()
 
 
+TOR_NEWNYM_WAIT = 0.4   # brief pause after SIGNAL NEWNYM before the new circuit is used (was 1.2 s)
+
+
 def rotate_tor_circuit() -> tuple[bool, str]:
     """Rotate Tor circuit for a fresh exit node IP and reset quota."""
     # 1. Try Tor control port SIGNAL NEWNYM first (Tor Browser: 9151, System Tor: 9051)
     for port in (9051, 9151):
         if signal_tor_newnym(port):
-            time.sleep(1.2)
+            time.sleep(TOR_NEWNYM_WAIT)
             return True, L(f"New Tor IP (through control port {port}).", f"IP de Tor nueva (por el puerto de control {port}).", f"Новый IP Tor (через управляющий порт {port}).")
 
     # 2. If control port not active, cycle portable Tor daemon if running

@@ -60,6 +60,9 @@ FAILED_HOPS_MAX = 15  # at busy hours most shared WARP /64s are already used up 
 CUSTOM_RETRIES_MAX = 3  # pause paid proxy retries after repeated quota errors
 HUNT_GAP_SECONDS = 12   # minimum gap between two quick tries (lets the 'continue' come back)
 BACKOFF_SECONDS = 3 * 60
+# "Aggressive mode" (app_settings.json "aggressive_mode", off by default): shorter hunting gap and pause.
+AGGRESSIVE_HUNT_GAP_SECONDS = 4
+AGGRESSIVE_BACKOFF_SECONDS = 60
 TOR_TRIES = 4
 HEARTBEAT_FILE = GUARD_LOG_FILE.parent / "heartbeat.txt"
 KICK_FILE = GUARD_LOG_FILE.parent / "kick"   # written by the app's "Try now" / "Try Tor": end the pause now
@@ -98,6 +101,34 @@ def _default_state(offset: int = 0) -> dict:
         "day_key": 0,       # next_free_reset() of the free-limit day day_hops counts
         "day_hops": 0,      # new addresses tried since the last daily reset (for the "Used IPs" summary)
     }
+
+
+def _aggressive_enabled() -> bool:
+    """The app's explicit 'aggressive mode' switch (app_settings.json), off by default."""
+    try:
+        data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+        return bool(data.get("aggressive_mode", False)) if isinstance(data, dict) else False
+    except Exception:
+        return False
+
+
+def _backoff_seconds() -> int:
+    return AGGRESSIVE_BACKOFF_SECONDS if _aggressive_enabled() else BACKOFF_SECONDS
+
+
+def _hunt_gap_seconds() -> int:
+    return AGGRESSIVE_HUNT_GAP_SECONDS if _aggressive_enabled() else HUNT_GAP_SECONDS
+
+
+def _note_progress(state: dict, stage: str, **extra) -> None:
+    """Publish what the search is doing right now (read by the app's health panel and shown in the UI)."""
+    prev = state.get("progress") if isinstance(state.get("progress"), dict) else {}
+    prog = dict(prev)
+    prog.update(extra)
+    prog["stage"] = stage
+    prog["at"] = int(time.time())
+    state["progress"] = prog
+    _save_state(state)
 
 
 def _usage(event: str, n: int = 1, **kw) -> None:
@@ -511,8 +542,11 @@ def _test_ip_first(state: dict, sids: list[str]) -> str:
         append_log(GUARD_LOG_FILE, f"IP test unavailable ({exc}) — sending 'continue' directly")
         return "unknown"
     _heartbeat()
-    verdict, note = ip_probe.check_ip(_probe_model(sids), ip=str(state.get("current") or ""))
+    ip = str(state.get("current") or "")
+    _note_progress(state, "probing", ip=ip)
+    verdict, note = ip_probe.check_ip(_probe_model(sids), ip=ip)
     _heartbeat()
+    _note_progress(state, {"works": "works", "spent": "spent"}.get(verdict, "unknown"), ip=ip)
     n = len(sids) or 1
     if verdict == "works":
         append_log(GUARD_LOG_FILE, f"tested the new IP in openhop's own hidden chat: it answered ✓ — "
@@ -777,6 +811,12 @@ def _is_burnt(state: dict, addr: str) -> bool:
         return False
     if float((state.get("burnt_until") or {}).get(prefix, 0) or 0) > time.time():
         return True
+    try:
+        import ip_probe
+        if ip_probe.is_spent(addr):   # the probe already found this /64 used up, until it comes back
+            return True
+    except Exception:
+        pass
     return _turbo_listed(addr)
 
 
@@ -978,13 +1018,15 @@ def _note_wall(state: dict, now: int) -> bool:
         state["failed_hops"] = 0
 
     if int(state.get("failed_hops", 0) or 0) >= hops_max:
-        state["backoff_until"] = now + BACKOFF_SECONDS
+        pause = _backoff_seconds()
+        state["backoff_until"] = now + pause
         state["backoff_logged"] = now
         state["pause_started"] = now   # _auto_tor() only acts on a pause that starts on this wall
+        _note_progress(state, "paused", until=state["backoff_until"])
         _usage("pause")
         if mode == "custom":
             append_log(GUARD_LOG_FILE, f"custom proxy: OpenCode still reports the free limit after {hops_max} "
-                                       f"reconnects; waiting {BACKOFF_SECONDS // 60} min before retrying")
+                                       f"reconnects; waiting {pause // 60} min before retrying")
         elif mode == "tor" and hops_max < FAILED_HOPS_MAX:
             append_log(GUARD_LOG_FILE, f"the last {hops_max} Tor exits were already used up too")
         elif hops_max < FAILED_HOPS_MAX:
@@ -993,7 +1035,7 @@ def _note_wall(state: dict, now: int) -> bool:
         else:
             append_log(
                 GUARD_LOG_FILE,
-                f"pausing auto-rotation for {BACKOFF_SECONDS // 60} min: the last "
+                f"pausing auto-rotation for {max(1, pause // 60)} min: the last "
                 f"{hops_max} new addresses hit the limit again immediately. "
                 f"It will try one more address by itself after that; you can also press "
                 f"'Get a new IP' or try Tor now.",
@@ -1158,7 +1200,7 @@ def _rotate(state: dict, warp_bin: str | None, fresh: bool = False, resume: bool
                                        f"(spreading use of the shared addresses)")
         if resume and state.get("pending"):
             state["next_address_at"] = min(wait_until, now + 60)
-        _save_state(state)
+        _note_progress(state, "pacing", until=wait_until)
         return
     if state.pop("next_address_at", None):
         _save_state(state)
@@ -1188,11 +1230,23 @@ def _rotate_connection(state: dict, warp_bin: str | None, mode: str, fresh: bool
     _heartbeat()
     hop = float(state.get("last_ok_hop", 0) or 0)
     used_up = not fresh and not (hop and hop == float(state.get("address_ok_hop", 0) or 0))
+    attempt_now = _failed_in_a_row(state, mode) + 1
+    try:
+        max_now = _hops_max(state, now)
+    except Exception:
+        max_now = FAILED_HOPS_MAX
+    state["hops_max"] = max_now
+    _note_progress(state, "rotating", attempt=attempt_now, max=max_now, ip="")
 
     # 1. Tor Network mode: new circuit, and check the new exit isn't one we already saw used up today
     if mode == "tor":
+        tor_started = time.monotonic()
         try:
             from tor_manager import get_active_tor_target, rotate_tor_circuit
+            try:
+                import egress_router
+            except Exception:
+                egress_router = None
             target = get_active_tor_target()
             old_ip = trace_via_socks(target[0], target[1]).get("ip", "") if target else ""
             if fresh:
@@ -1234,11 +1288,36 @@ def _rotate_connection(state: dict, warp_bin: str | None, mode: str, fresh: bool
             _save_state(state)
             skip_note = f" — skipped {skipped} used-up exits" if skipped else ""
             append_log(GUARD_LOG_FILE, f"Tor rotated #{state['hops']}: {old_ip or '?'} -> {new_ip or '?'} ({msg}){skip_note}")
+            if not new_ip:
+                state["tor_blocked_at"] = int(time.time())
+                detail = ""
+                try:
+                    from tor_manager import tor_status_info
+                    detail = (tor_status_info().get("message") or "").strip()
+                except Exception:
+                    pass
+                append_log(GUARD_LOG_FILE,
+                           "Tor did not return an exit address — Tor may be blocked on this network "
+                           "(ISP/firewall). " + (detail or "Try Tor Browser or choose another connection type."))
+                _save_state(state)
+            else:
+                if state.pop("tor_blocked_at", None) is not None:
+                    _save_state(state)
+            if egress_router:
+                egress_router.note(egress_router.tor_route(), bool(new_ip),
+                                   (time.monotonic() - tor_started) * 1000.0)
             state["last_ok_hop"] = time.time()
+            _note_progress(state, "connected", ip=new_ip or "", attempt=attempt_now, max=max_now)
             _dispatch_auto_resume(state)
             return
         except Exception as exc:
+            try:
+                import egress_router
+                egress_router.note(egress_router.tor_route(), False, (time.monotonic() - tor_started) * 1000.0)
+            except Exception:
+                pass
             append_log(GUARD_LOG_FILE, f"Tor rotation error: {exc}")
+            _note_progress(state, "failed", ip="", attempt=attempt_now, max=max_now)
             return
 
     # Your VPN uses the server selected by the user.
@@ -1250,10 +1329,24 @@ def _rotate_connection(state: dict, warp_bin: str | None, mode: str, fresh: bool
         append_log(GUARD_LOG_FILE, "wall detected in Custom Proxy mode — requesting a fresh connection")
         state["custom_reconnect"] = {"at": now, "status": "connecting"}
         _save_state(state)
+        custom_started = time.monotonic()
+        try:
+            import egress_router
+        except Exception:
+            egress_router = None
         try:
             from proxy_chain import reconnect_custom_proxy
             ok, msg = reconnect_custom_proxy()
             state["last_hop"] = now
+            route = ""
+            if egress_router:
+                try:
+                    from proxy_chain import get_current_custom_entry, proxy_label
+                    route = egress_router.custom_route(proxy_label(get_current_custom_entry()[0]))
+                except Exception:
+                    route = "custom"
+            if egress_router:
+                egress_router.note(route or "custom", ok, (time.monotonic() - custom_started) * 1000.0)
             if not ok:
                 state["custom_reconnect"]["status"] = "failed"
                 append_log(GUARD_LOG_FILE, f"Custom proxy reconnect skipped: {msg}")
@@ -1264,9 +1357,12 @@ def _rotate_connection(state: dict, warp_bin: str | None, mode: str, fresh: bool
             _save_state(state)
             append_log(GUARD_LOG_FILE, f"Custom proxy reconnect #{state['hops']}: {msg}")
             state["last_ok_hop"] = time.time()
+            _note_progress(state, "connected", ip="", attempt=attempt_now, max=max_now)
             _dispatch_auto_resume(state)
             return
         except Exception as exc:
+            if egress_router:
+                egress_router.note("custom", False, (time.monotonic() - custom_started) * 1000.0)
             state["custom_reconnect"]["status"] = "failed"
             append_log(GUARD_LOG_FILE, f"Custom proxy rotation error: {exc}")
             state["last_hop"] = now
@@ -1295,12 +1391,28 @@ def _rotate_connection(state: dict, warp_bin: str | None, mode: str, fresh: bool
 
     new_v6 = ""
     failures, connected = 0, False
+    try:
+        import warp_profiles
+    except Exception:
+        warp_profiles = None
     with keeper_pause_ctx("zen-guard", seconds=300):
         for attempt in range(1, MAX_HOP_TRIES + 1):
             _heartbeat()
             if attempt > 1 and STOP_SEARCH_FILE.is_file():
                 break
+            if warp_profiles:
+                try:
+                    profile_label = warp_profiles.before_hop(warp_bin)
+                    if profile_label:
+                        append_log(GUARD_LOG_FILE, profile_label)
+                except Exception:
+                    pass
             cand = hop_once(warp_bin)
+            if warp_profiles:
+                try:
+                    warp_profiles.after_hop(bool(cand))
+                except Exception:
+                    pass
             if not cand:
                 if warp_path_leaking(max_age=60):
                     # WARP says Connected but sends traffic out with the user's own IP. More hops won't
@@ -1334,11 +1446,24 @@ def _rotate_connection(state: dict, warp_bin: str | None, mode: str, fresh: bool
 
         if not new_v6 and connected and not warp_path_leaking(max_age=60):
             append_log(GUARD_LOG_FILE, "everything blacklisted — recycling oldest block")
+            if warp_profiles:
+                try:
+                    profile_label = warp_profiles.before_hop(warp_bin)
+                    if profile_label:
+                        append_log(GUARD_LOG_FILE, profile_label)
+                except Exception:
+                    pass
             cand = hop_once(warp_bin)
+            if warp_profiles:
+                try:
+                    warp_profiles.after_hop(bool(cand))
+                except Exception:
+                    pass
             if cand:
                 new_v6 = cand
 
     if not new_v6 and not connected and failures:
+        _note_progress(state, "failed", ip="", attempt=attempt_now, max=max_now)
         _warp_down(state, now, f"WARP didn't connect in {failures} tries")
         return
     state.pop("warp_down_at", None)
@@ -1356,6 +1481,7 @@ def _rotate_connection(state: dict, warp_bin: str | None, mode: str, fresh: bool
         except Exception:
             pass
         state["last_ok_hop"] = time.time()
+        _note_progress(state, "connected", ip=new_v6, attempt=attempt_now, max=max_now)
         if resume:
             _dispatch_auto_resume(state)
         else:
@@ -1365,13 +1491,13 @@ def _rotate_connection(state: dict, warp_bin: str | None, mode: str, fresh: bool
         state["last_ok_hop"] = time.time()
         state["hop_counted"] = state["last_ok_hop"]
         state["failed_hops"] = _failed_in_a_row(state, mode) + 1
-        _save_state(state)
+        _note_progress(state, "failed", ip=new_v6, attempt=int(state["failed_hops"]), max=max_now)
         append_log(
             GUARD_LOG_FILE,
             f"rotation ended on the same address ({new_v6}) — chat left paused instead of looping",
         )
     else:
-        _save_state(state)
+        _note_progress(state, "failed", ip="", attempt=attempt_now, max=max_now)
         append_log(
             GUARD_LOG_FILE,
             "rotation failed — keeper will keep the tunnel alive, retrying next wall",
@@ -1606,7 +1732,7 @@ def _stop_search(state: dict, now: int) -> None:
     for key in ("next_address_at", "auto_tor_wanted", "probe_spent", "wait_back_until", "wait_back_hop"):
         state.pop(key, None)
     state.update(backoff_until=until, search_off=until, backoff_logged=now, failed_hops=0, hop_counted=0)
-    _save_state(state)
+    _note_progress(state, "stopped", until=until)
     append_log(GUARD_LOG_FILE, f"the user stopped the search: no new addresses until "
                                f"{time.strftime('%H:%M', time.localtime(until))}")
 
@@ -1673,7 +1799,7 @@ def _tor_available() -> tuple[bool, str]:
         return False, f"couldn't check Tor ({exc})"
 
 
-TOR_PREFETCH_AT = 5          # WARP addresses in a row that hit the limit before Tor is downloaded (in the background)
+TOR_PREFETCH_AT = 2          # WARP addresses in a row that hit the limit before Tor is pre-downloaded in the background
 TOR_EARLY_AT = 6             # with Tor ready, switch after this many used-up WARP addresses instead of FAILED_HOPS_MAX
 TOR_AUTO_TRIES = 5           # used-up Tor exits in a row before going back to WARP (only if openhop chose Tor itself)
 TOR_REST_SECONDS = 2 * 3600  # after that, how long openhop stays on WARP before it may try Tor by itself again
@@ -2085,18 +2211,19 @@ def main() -> int:
             last_hop = int(state.get("last_hop", 0) or 0)
             age = now - last_hop
             # The new IP was already used up: look for the next one now, not after the normal cooldown.
+            gap = _hunt_gap_seconds()
             hunting = (
                 int(state.get("failed_hops", 0) or 0) > 0
                 and now - int(state.get("last_ok_hop", 0) or 0) <= REWALL_SECONDS
             )
-            if age >= COOLDOWN_SECONDS or (hunting and age >= HUNT_GAP_SECONDS):
+            if age >= COOLDOWN_SECONDS or (hunting and age >= gap):
                 if hunting and age < COOLDOWN_SECONDS:
                     append_log(GUARD_LOG_FILE, "that address was already used up — trying the next one right away")
                 state.pop("probe_spent", None)   # one test result = one limit: a failed rotation waits as before
                 _rotate(state, warp_bin)
             elif probe_wall:
                 append_log(GUARD_LOG_FILE, f"that address was already used up — trying the next one in "
-                                           f"{max(1, HUNT_GAP_SECONDS - age)}s")
+                                           f"{max(1, gap - age)}s")
             elif _resumable(state):
                 # Other tabs that were cut off by the same wall (their errors arrive while or just after we
                 # switched IP). The new IP is fresh, so just send them 'continue' too, once each.

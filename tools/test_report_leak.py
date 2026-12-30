@@ -5,6 +5,7 @@ No network: every route is faked.
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
@@ -59,6 +60,43 @@ class Leak(unittest.TestCase):
 
     def test_let_out_but_unreadable_is_unknown(self):
         self.assertIsNone(self.check(OWN, DOWN, connect=True)["real_ip_leak"])
+
+    def test_egress_info_never_includes_proxy_urls_or_configs(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = Path(td) / "egress_mode.json"
+            cfg.write_text(json.dumps({"mode": "custom",
+                                       "custom_proxy": "http://user:secret@proxy.example:6500"}),
+                           encoding="utf-8")
+            with patch.object(rb, "EGRESS_FILE", cfg), patch.object(rb, "STRICT_FLAG", Path(td) / "nope"):
+                out = rb.egress_info()
+        self.assertEqual(out["custom_proxy_count"], 1)
+        self.assertNotIn("secret", json.dumps(out))
+        self.assertNotIn("proxy.example", json.dumps(out))
+
+    def test_report_omits_wireguard_configs_and_redacts_current_ip(self):
+        conf = rb.DEST_DIR / "wireguard" / "configs" / "x.conf"
+        conf.parent.mkdir(parents=True, exist_ok=True)
+        conf.write_text("[Interface]\nPrivateKey = SUPERSECRETKEY1234567890\n[Peer]\n"
+                        "Endpoint = 45.83.220.15:51820\n", encoding="utf-8")
+        fake_egress = {"mode": "vpn", "warp_scope": "isolated", "custom_type": "", "custom_proxy_count": 0,
+                       "strict_proxy_flag": False, "vpn_app": "wireguard"}
+        fake_guard = {"found": True, "hops": 0, "failed_hops": 0, "backoff_until": 0, "backoff_active": False,
+                      "backoff_left_s": 0, "blacklist_count": 0, "blacklist_families": {},
+                      "current": "45.83.220.15", "last_hop": 0, "last_hop_age": "", "last_ok_hop_age": "",
+                      "pending_count": 0, "resumed_count": 0}
+        warp = {"found": False, "status": "warp-cli not found", "settings": [], "mode": "", "protocol": "",
+                "service": ""}
+        with patch.object(rb, "warp_info", lambda: dict(warp)), \
+                patch.object(rb, "egress_info", lambda: dict(fake_egress)), \
+                patch.object(rb, "guard_summary", lambda: dict(fake_guard)), \
+                patch.object(rb, "tor_info", lambda: {}), patch.object(rb, "heartbeat_ages", lambda: {}), \
+                patch.object(rb, "free_limit_rows", lambda n=20: []), patch.object(rb, "sign_in_tasks", lambda: {}), \
+                patch.object(rb, "_opencode_install", lambda: ""), patch.object(rb, "_continue_info", lambda: ""), \
+                patch.object(rb, "opencode_errors", lambda n=80: []), patch.object(rb, "_tail", lambda *a, **k: []):
+            rep = rb.collect(live=False)
+        self.assertNotIn("SUPERSECRETKEY", rep["text"])
+        self.assertNotIn("45.83.220.15", rep["text"])
+        self.assertNotIn("45.83.220.15", json.dumps(rep["summary"]))
 
 
 if __name__ == "__main__":

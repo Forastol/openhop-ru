@@ -1,21 +1,21 @@
-"""Show "openhop.cfd" as the wordmark on OpenCode Desktop's start screen (optional, on by default).
+"""Optional look changes for old OpenCode Desktop builds (Electron, up to 2.5, with app.asar).
 
-Safety first: a working OpenCode always beats the visual change.
-- Only CSS is added (one <style> block in the renderer's index.html). OpenCode's code is not touched: the
-  original wordmark (an interactive animation) keeps running, just hidden, and our wordmark is drawn on top.
-  If a future OpenCode changes the markup, the CSS simply matches nothing.
-- The app.asar archive is rewritten with the index.html entry pointing at a new copy appended at the end;
-  every other byte stays identical. A full backup is kept and the result is checked before it replaces the
-  original. Any failure restores the backup and gives up quietly.
+The Russian build keeps this off by default and never puts openhop.cfd on the start screen. The old
+wordmark patch from earlier versions is only recognised and removed. Two opt-in extras remain:
+- hide OpenCode's "Free limit reached" card that replaces the chat box (because openhop has already moved
+  to a new IP), see _banner_js;
+- one <script> block with extras (voice typing button, "Edit project" in a tab's menu), see
+  opencode_extras_js.
+
+Safety: a working OpenCode always beats a visual change.
+- Changed files are appended to app.asar and re-pointed in its header; every other byte stays identical.
+  The result is checked before it replaces the original; any failure leaves OpenCode as it was.
+- No full copy of app.asar is kept (old builds made a 100+ MB desktop_backup; the cleanup module removes it).
 - Never while OpenCode is running (it reads app.asar live). The keeper retries later, when it's closed.
 - Skipped when Electron's asar integrity check is enabled in OpenCode.exe (patching would break the app).
-- Turning the switch off puts the original file back.
-- Also (own setting, on by default): OpenCode's "Free limit reached" card that replaces the chat box is
-  switched off, because openhop has already moved to a new IP. See _banner_js.
-- Also (own setting, on by default): one <script> block with openhop's extras (voice typing button,
-  "Edit project" in a tab's menu). It only adds elements next to OpenCode's own; see opencode_extras_js.
-- OpenCode Desktop 2.6 and later is a native app with no app.asar, so none of this can be added to it. status()
-  says so ("native": True) instead of claiming that OpenCode isn't installed.
+- Turning the settings off puts the original files back.
+- OpenCode Desktop 2.6 and later is a native app with no app.asar, so none of this applies. status() says so
+  ("native": True) instead of claiming that OpenCode isn't installed.
 """
 
 from __future__ import annotations
@@ -26,7 +26,6 @@ import os
 import re
 import shutil
 import struct
-import time
 from pathlib import Path
 
 from ouc_common import DEST_DIR, ELECTRON_DESKTOP_EXE, L, append_log, desktop_kind, find_opencode_desktop, opencode_desktop_dirs
@@ -34,9 +33,7 @@ from ouc_common import DEST_DIR, ELECTRON_DESKTOP_EXE, L, append_log, desktop_ki
 SETTING_KEY = "desktop_brand"
 MARKER = "openhop-wordmark"
 LOG_FILE = DEST_DIR / "logs" / "desktop_brand.log"
-BACKUP_DIR = DEST_DIR / "desktop_backup"
-BACKUP_ASAR = BACKUP_DIR / "app.asar"
-BACKUP_META = BACKUP_DIR / "backup.json"
+BACKUP_DIR = DEST_DIR / "desktop_backup"   # legacy: older builds copied app.asar here; now only removed
 INDEX_PATH = ("out", "renderer", "index.html")
 _FUSE_SENTINEL = b"dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX"
 _ASAR_INTEGRITY_FUSE = 4  # EnableEmbeddedAsarIntegrityValidation
@@ -44,84 +41,6 @@ _ASAR_INTEGRITY_FUSE = 4  # EnableEmbeddedAsarIntegrityValidation
 
 def _log(msg: str) -> None:
     append_log(LOG_FILE, msg)
-
-
-# ---------------------------------------------------------------------------------------------- the wordmark
-# Same 6-unit pixel grid as OpenCode's own wordmark (letters 24 wide, 30 apart, x-height 6..36, ascenders from 0,
-# descenders to 42). Each glyph: (weak "shadow" path, main path), drawn at x = 0.
-_GLYPHS = {
-    "o": ("M18 30H6V18H18V30Z", "M18 12H6V30H18V12ZM24 36H0V6H24V36Z"),
-    "p": ("M18 30H6V18H18V30Z", "M6 30H18V12H6V30ZM24 36H6V42H0V6H24V36Z"),
-    "e": ("M24 24V30H6V24H24Z", "M24 24H6V30H24V36H0V6H24V24ZM6 18H18V12H6V18Z"),
-    "n": ("M18 36H6V18H18V36Z", "M18 12H6V36H0V6H18V12ZM24 36H18V12H24V36Z"),
-    "h": ("M18 36H6V18H18V36Z", "M18 12H6V36H0V0H6V6H18V12ZM24 36H18V12H24V36Z"),
-    "c": ("M24 30H6V18H24V30Z", "M24 12H6V30H24V36H0V6H24V12Z"),
-    "f": ("", "M12 36H6V18H0V12H6V0H24V6H12V12H18V18H12V36Z"),
-    "d": ("M18 30H6V18H18V30Z", "M18 12H6V30H18V12ZM24 36H0V6H18V0H24V36Z"),
-    ".": ("", "M6 36H0V30H6V36Z"),
-}
-_TEXT = (("open", "base"), ("hop", "strong"), (".cfd", "base"))
-
-
-def _shift(path: str, dx: int) -> str:
-    out, cmd = [], ""
-    for tok in re.findall(r"[MHVZ]|-?\d+(?:\.\d+)?", path):
-        if tok in "MHVZ":
-            cmd = tok
-            out.append(tok)
-            continue
-        n = float(tok)
-        if cmd == "H" or (cmd == "M" and (not out or out[-1] == "M")):
-            n += dx
-        out.append(f"{n:g}")
-        if cmd == "M" and out[-2] != "M":  # after M x y, any further numbers are not x
-            cmd = "_"
-    s = ""
-    for tok in out:
-        s += tok if (tok in "MHVZ" or not s or s[-1] in "MHVZ") else " " + tok
-    return s
-
-
-def wordmark_svgs() -> tuple[str, str, int]:
-    """(mask for the base-colour layer incl. all shadows, mask for the strong layer, width)."""
-    base, strong, x = [], [], 0
-    for word, tone in _TEXT:
-        for ch in word:
-            weak, main = _GLYPHS[ch]
-            if weak:
-                base.append(f'<path d="{_shift(weak, x)}" fill-opacity=".32"/>')
-            (strong if tone == "strong" else base).append(f'<path d="{_shift(main, x)}"/>')
-            x += 12 if ch == "." else 30
-    width = x - 6
-
-    def svg(paths: list[str]) -> str:
-        return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} 42" fill="#000">'
-                + "".join(paths) + "</svg>")
-
-    return svg(base), svg(strong), width
-
-
-def _data_uri(svg: str) -> str:
-    from urllib.parse import quote
-    return "data:image/svg+xml," + quote(svg, safe="/:=;,. ")  # quotes encoded: it sits inside url("...")
-
-
-def style_block() -> str:
-    base, strong, _ = wordmark_svgs()
-    box = "[data-component=new-session-wordmark] [data-slot=wordmark-box]"
-    # opacity .16 = how faint OpenCode draws its own letters there (class opacity-[0.16])
-    layer = "content:'';position:absolute;inset:0;pointer-events:none;opacity:.16;"
-
-    def mask(svg: str) -> str:
-        m = f'url("{_data_uri(svg)}") center/contain no-repeat'
-        return f"-webkit-mask:{m};mask:{m};"
-
-    css = (
-        f"{box}>*{{visibility:hidden!important;pointer-events:none!important}}"
-        f"{box}::before{{{layer}{mask(base)}background:var(--icon-base,currentColor)}}"
-        f"{box}::after{{{layer}{mask(strong)}background:var(--icon-strong-base,currentColor)}}"
-    )
-    return f'<style id="{MARKER}">/* added by openhop (openhop.cfd); turn off in openhop > openhop app */{css}</style>'
 
 
 # ---------------------------------------------------------------------------------------------- asar helpers
@@ -157,28 +76,6 @@ def _read_entry(fh, data_start: int, entry: dict) -> bytes:
         raise ValueError("entry is unpacked")
     fh.seek(data_start + int(entry["offset"]))
     return fh.read(int(entry["size"]))
-
-
-def _looks_rewritten(asar: Path) -> bool:
-    """True when the data section holds bytes that no entry points at (this module appends changed files).
-
-    A de-patched archive still has those appended copies and stale originals, so it's no longer a byte-for-byte
-    copy of the file OpenCode shipped: it must not replace the pristine backup kept for uninstall.
-    """
-    try:
-        size = asar.stat().st_size
-        with asar.open("rb") as fh:
-            header, start = _read_header(fh)
-        used, stack = 0, [header]
-        while stack:
-            for ent in stack.pop().get("files", {}).values():
-                if "files" in ent:
-                    stack.append(ent)
-                elif not ent.get("unpacked"):
-                    used += int(ent.get("size", 0))
-        return size - start - used > 4096
-    except Exception:
-        return True  # can't tell: never overwrite the backup
 
 
 def _integrity(data: bytes) -> dict:
@@ -243,12 +140,21 @@ def desktop_running() -> bool:
     return False
 
 
-def setting_enabled() -> bool:
+def _setting_on(key: str) -> bool:
+    """Opt-in switches are off unless explicitly enabled in app_settings.json (fail closed)."""
     try:
-        data = json.loads((DEST_DIR / "app_settings.json").read_text(encoding="utf-8"))
-        return bool(data.get(SETTING_KEY, True))
+        raw = (DEST_DIR / "app_settings.json").read_text(encoding="utf-8")
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            return False
+        return data.get(key) is True
     except Exception:
-        return True
+        return False
+
+
+def setting_enabled() -> bool:
+    # The openhop.cfd wordmark is never added by this build; only an old patch may be removed.
+    return False
 
 
 # ---------------------------------------------------------------------------------------------- the free-limit banner
@@ -263,11 +169,7 @@ _BANNER_RE = re.compile(r"(active:\(\)=>\{let ([\w$]+)=[\w$]+\(\);return)(![\w$]
 
 
 def banner_setting_enabled() -> bool:
-    try:
-        data = json.loads((DEST_DIR / "app_settings.json").read_text(encoding="utf-8"))
-        return bool(data.get(BANNER_KEY, True))
-    except Exception:
-        return True
+    return _setting_on(BANNER_KEY)
 
 
 def _find_banner_chunk(fh, header: dict, start: int) -> tuple[tuple[str, ...], str] | None:
@@ -306,11 +208,7 @@ _EXTRAS_RE = re.compile(r'<script id="openhop-extras" data-v="(\w+)">.*?</script
 
 
 def extras_setting_enabled() -> bool:
-    try:
-        data = json.loads((DEST_DIR / "app_settings.json").read_text(encoding="utf-8"))
-        return bool(data.get(EXTRAS_KEY, True))
-    except Exception:
-        return True
+    return _setting_on(EXTRAS_KEY)
 
 
 def _extras_version(html: str) -> str:
@@ -367,36 +265,20 @@ def status() -> dict:
         info = _inspect(d / "resources" / "app.asar")
     except Exception as exc:
         return {"installed": True, "patched": False, "supported": False, "reason": f"unreadable: {exc}"}
-    supported = info["wordmark"] or (info["wordmark_ok"] and "new-session-wordmark" in _renderer_text_hint(d))
-    return {"installed": True, "patched": info["wordmark"], "supported": supported, "reason": "",
+    return {"installed": True, "patched": info["wordmark"], "supported": False, "reason": "",
             "banner_hidden": info["banner"], "banner_supported": info["banner_ok"],
             "extras": bool(info["extras"]), "extras_current": info["extras"] == extras_current_version(),
-            "running": desktop_running(), "backup": BACKUP_ASAR.is_file()}
-
-
-def _renderer_text_hint(d: Path) -> str:
-    """Cheap check that this OpenCode build still has the start-screen wordmark we restyle."""
-    try:
-        with (d / "resources" / "app.asar").open("rb") as fh:
-            header, start = _read_header(fh)
-            assets = _entry(header, ("out", "renderer", "assets"))["files"]
-            for name, ent in assets.items():
-                if name.startswith("route-") and name.endswith(".js") and not ent.get("unpacked"):
-                    chunk = _read_entry(fh, start, ent)
-                    if b"new-session-wordmark" in chunk:
-                        return "new-session-wordmark"
-    except Exception:
-        pass
-    return ""
+            "running": desktop_running()}
 
 
 def _set_state(wordmark: bool | None = None, banner: bool | None = None,
                extras: bool | None = None) -> tuple[bool, str]:
     """Rewrite app.asar so the wordmark / banner patches match what's asked (None = leave as it is).
 
+    The wordmark can only be removed (wordmark=False): this build never adds openhop.cfd to OpenCode.
     Changed files are appended at the end of the archive and the header points at the new copies; every other
     byte stays identical. The result is checked before it replaces the original, and any failure leaves OpenCode
-    as it was.
+    as it was. No backup copy is made.
     """
     d = desktop_dir()
     if not d:
@@ -417,18 +299,11 @@ def _set_state(wordmark: bool | None = None, banner: bool | None = None,
             header, start = _read_header(fh)
             html = _read_entry(fh, start, _entry(header, INDEX_PATH)).decode("utf-8")
             chunk = _find_banner_chunk(fh, header, start)
-        pristine = MARKER not in html and EXTRAS_MARK not in html and not (chunk and BANNER_MARK in chunk[1])
         new_html = html
 
-        if wordmark is not None and wordmark != (f'<style id="{MARKER}">' in html):
-            if wordmark:
-                if "</head>" not in html or not _renderer_text_hint(d):
-                    return False, L("This OpenCode version looks different; nothing was changed.",
-                                    "Esta versión de OpenCode es distinta; no se ha cambiado nada.", "Эта версия OpenCode выглядит иначе; ничего не изменено.")
-                new_html = new_html.replace("</head>", style_block() + "\n  </head>", 1)
-            else:
-                new_html = re.sub(r'<style id="' + MARKER + r'">.*?</style>\n  ', "", new_html, flags=re.S)
-        if extras is not None and (extras_current_version() if extras else "") != _extras_version(html):
+        if wordmark is False and f'<style id="{MARKER}">' in html:
+            new_html = re.sub(r'<style id="' + MARKER + r'">.*?</style>\n  ', "", new_html, flags=re.S)
+        if extras is not None and (extras_current_version() if extras else "") != _extras_version(new_html):
             got = _extras_html(new_html, extras)
             if got is None:
                 return False, L("This OpenCode version looks different; the extras were left out.",
@@ -445,17 +320,8 @@ def _set_state(wordmark: bool | None = None, banner: bool | None = None,
         if not changes:
             return True, _nothing()
 
-        # 1. backup of the untouched original (refreshed after every OpenCode update)
+        # new archive: same data, changed files appended at the end and re-pointed in the header
         size = asar.stat().st_size
-        if pristine and not _looks_rewritten(asar):
-            BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(asar, BACKUP_ASAR)
-            if BACKUP_ASAR.stat().st_size != size:
-                raise OSError("backup copy is incomplete")
-            BACKUP_META.write_text(json.dumps({"size": size, "mtime": asar.stat().st_mtime, "from": str(asar),
-                                               "at": time.strftime("%Y-%m-%d %H:%M:%S")}), encoding="utf-8")
-
-        # 2. new archive: same data, changed files appended at the end and re-pointed in the header
         offset = size - start
         for path, data in changes.items():
             _entry(header, path).update({"offset": str(offset), "size": len(data), "integrity": _integrity(data)})
@@ -467,7 +333,7 @@ def _set_state(wordmark: bool | None = None, banner: bool | None = None,
             for data in changes.values():
                 dst.write(data)
 
-        # 3. validate before swapping: header parses, our files read back, another file reads the same
+        # validate before swapping: header parses, our files read back, another file reads the same
         with tmp.open("rb") as fh, asar.open("rb") as orig:
             h2, s2 = _read_header(fh)
             for path, data in changes.items():
@@ -500,27 +366,38 @@ def _nothing() -> str:
 
 
 def apply() -> tuple[bool, str]:
-    """Add the openhop.cfd wordmark (and keep the banner patch in line with its setting)."""
-    ok, msg = _set_state(wordmark=True, banner=banner_setting_enabled(), extras=extras_setting_enabled())
+    """Kept for callers of older builds: never adds the wordmark; syncs the opt-in extras only."""
+    ok, msg = _set_state(wordmark=False, banner=banner_setting_enabled(), extras=extras_setting_enabled())
     if ok and msg != _nothing():
-        msg = L("Done: OpenCode Desktop shows openhop.cfd the next time it opens.",
-                "Hecho: OpenCode Desktop mostrará openhop.cfd la próxima vez que se abra.", "Готово: OpenCode Desktop покажет openhop.cfd при следующем открытии.")
-    elif ok:
-        msg = L("Already showing openhop.cfd.", "Ya muestra openhop.cfd.", "openhop.cfd уже отображается.")
+        msg = L("Done: OpenCode Desktop picks this up the next time it opens.",
+                "Hecho: OpenCode Desktop lo cogerá la próxima vez que se abra.", "Готово: OpenCode Desktop применит это при следующем открытии.")
     return ok, msg
 
 
 def restore() -> tuple[bool, str]:
-    """Take the wordmark out (the banner patch stays if its setting is on)."""
+    """Take the old wordmark out (the opt-in extras stay if their settings are on)."""
     ok, msg = _set_state(wordmark=False, banner=banner_setting_enabled(), extras=extras_setting_enabled())
     if ok:
+        if msg == _nothing():
+            return True, L("OpenCode already shows its own wordmark.",
+                           "OpenCode ya muestra su propio nombre.", "OpenCode уже показывает собственную надпись.")
         return True, L("OpenCode shows its own wordmark again (from the next time it opens).",
                        "OpenCode vuelve a mostrar su propio nombre (a partir de la próxima vez que se abra).", "OpenCode снова показывает собственную надпись (со следующего открытия).")
     return ok, msg
 
 
+def remove_legacy_backup() -> None:
+    """Delete the old desktop_backup folder (hundreds of MB) left by earlier versions."""
+    try:
+        if BACKUP_DIR.exists():
+            shutil.rmtree(BACKUP_DIR, ignore_errors=True)
+    except Exception:
+        pass
+
+
 def restore_all() -> tuple[bool, str]:
-    """Put OpenCode back exactly as it was (uninstall): the original from the backup if it's good, else unpatch."""
+    """Put OpenCode back as it was: remove the old wordmark and all patches; never restore a stale backup."""
+    remove_legacy_backup()
     d = desktop_dir()
     if not d:
         if native_desktop():
@@ -534,17 +411,12 @@ def restore_all() -> tuple[bool, str]:
         if desktop_running():
             return False, L("OpenCode Desktop is open; it will be put back the next time it's closed.",
                             "OpenCode Desktop está abierto; se dejará como estaba la próxima vez que se cierre.", "OpenCode Desktop открыт; всё будет возвращено при следующем закрытии.")
-        if BACKUP_ASAR.is_file():
-            b = _inspect(BACKUP_ASAR)
-            if not b["wordmark"] and not b["banner"] and not b["extras"]:
-                tmp = asar.with_name("app.asar.openhop-restore")
-                shutil.copy2(BACKUP_ASAR, tmp)
-                os.replace(tmp, asar)
-                _log(f"restored {asar} from backup")
-                return True, L("OpenCode Desktop is back to how it was.", "OpenCode Desktop vuelve a estar como antes.", "OpenCode Desktop возвращён в исходное состояние.")
     except Exception as exc:
-        _log(f"restore from backup failed: {exc}")
-    return _set_state(wordmark=False, banner=False, extras=False)
+        _log(f"inspect before restore failed: {exc}")
+    ok, msg = _set_state(wordmark=False, banner=False, extras=False)
+    if ok:
+        return True, L("OpenCode Desktop is back to how it was.", "OpenCode Desktop vuelve a estar como antes.", "OpenCode Desktop возвращён в исходное состояние.")
+    return ok, msg
 
 
 def sync() -> str:
@@ -555,7 +427,7 @@ def sync() -> str:
             return "skip"
         info = _inspect(d / "resources" / "app.asar")
         want_w, want_b, want_x = setting_enabled(), banner_setting_enabled(), extras_setting_enabled()
-        w = want_w if want_w != info["wordmark"] and (not want_w or status().get("supported")) else None
+        w = False if info["wordmark"] else None   # only ever remove the old wordmark
         b = want_b if want_b != info["banner"] and (not want_b or info["banner_ok"]) else None
         x = want_x if (extras_current_version() if want_x else "") != info["extras"] else None
         if w is None and b is None and x is None:
@@ -568,8 +440,8 @@ def sync() -> str:
 
 
 def pending() -> bool:
-    """True when OpenCode Desktop is open and some change openhop wants (wordmark, limit card, extras) is still
-    waiting for it to close. Same checks as sync(), minus the writing. Used by the app's "restart OpenCode" notice."""
+    """True when OpenCode Desktop is open and some change openhop wants (removing the old wordmark, limit
+    card, extras) is still waiting for it to close. Same checks as sync(), minus the writing."""
     try:
         d = desktop_dir()
         if not d or not desktop_running():
@@ -578,8 +450,7 @@ def pending() -> bool:
             return False  # it would never be done, so a restart wouldn't help
         info = _inspect(d / "resources" / "app.asar")
         want_w, want_b, want_x = setting_enabled(), banner_setting_enabled(), extras_setting_enabled()
-        supported = info["wordmark"] or (info["wordmark_ok"] and "new-session-wordmark" in _renderer_text_hint(d))
-        if want_w != info["wordmark"] and (not want_w or supported):
+        if info["wordmark"]:
             return True
         if want_b != info["banner"] and (not want_b or info["banner_ok"]):
             return True
@@ -599,7 +470,5 @@ if __name__ == "__main__":
         print(restore_all())
     elif cmd == "sync":
         print(sync())
-    elif cmd == "css":
-        print(style_block())
     else:
         print(status())

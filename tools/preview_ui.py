@@ -497,8 +497,8 @@ def main() -> int:
     state = localize(mock_state(args.state, args.mode), args.lang)
     state["version"] = args.version or _own_version()
     settings = {
-        "close_to_tray": True, "start_with_windows": True, "notify_problems": True, "notify_hops": True,
-        "notify_updates": False, "desktop_brand": True, "opencode_plugin": True, "opencode_extras": True, "hide_limit_banner": True, "auto_update": False, "share_usage": True, "auto_tor": True, "turbo": args.turbo != "off", "new_chat_on_limit": True,
+        "close_to_tray": True, "start_with_windows": False, "notify_problems": True, "notify_hops": True,
+        "notify_updates": False, "desktop_brand": False, "opencode_plugin": True, "opencode_extras": False, "hide_limit_banner": False, "auto_update": False, "share_usage": True, "auto_tor": True, "turbo": args.turbo != "off", "new_chat_on_limit": True,
         "tray_available": True, "language": "auto", "ui_lang": args.lang,
     }
     post = None
