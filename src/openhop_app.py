@@ -2505,7 +2505,11 @@ class AvatarControlApi:
         from ouc_common import is_openhop_off, openhop_off_until
         switched_off = is_openhop_off()
         off_until = openhop_off_until() if switched_off else 0.0
+        now_ts = time.time()
         rotating = egress_state.get("mode") in ("warp", "clean", "tor") and is_keeper_paused()
+        warp_down_at = float(guard_state.get("warp_down_at", 0) or 0)
+        warp_no_new_ip = bool(connected and guard_running and warp_down_at and now_ts - warp_down_at < 600
+                              and (guard_state.get("pending") or guard_state.get("next_address_at")))
         if not rotating and not switched_off:
             self._refresh_probe_async(force=force_egress)
         with self._probe_lock:
@@ -2518,7 +2522,18 @@ class AvatarControlApi:
             refused_chats = held_chats(guard_state)
         except Exception:
             refused_chats = {}
-        waiting_chats = bool(guard_state.get("next_address_at") and guard_state.get("pending"))
+        # "Spacing" is the guard actively waiting to pace the next address, not a failed-WARP retry pause
+        # (that one is a problem the health issue below explains), a dead guard, a stale retry timestamp left
+        # over from maintenance, or maintenance itself.
+        try:
+            import notices as _notices
+            maint_now = bool(_notices.blocked())
+        except Exception:
+            maint_now = False
+        waiting_chats = bool(guard_running and not maint_now
+                             and float(guard_state.get("next_address_at", 0) or 0) > now_ts
+                             and guard_state.get("pending")
+                             and not (warp_down_at and now_ts - warp_down_at < 600))
         health = self._build_health(
             warp_installed=bool(warp_bin),
             warp_connected=connected,
@@ -2545,6 +2560,7 @@ class AvatarControlApi:
             **self._warp_trouble(warp_bin, connected, guard_state),
             keeper_heartbeat=_heartbeat_age(KEEPER_LOG_FILE.parent / "heartbeat.txt"),
             guard_heartbeat=_heartbeat_age(GUARD_LOG_FILE.parent / "heartbeat.txt"),
+            warp_no_new_ip=warp_no_new_ip,
             desktop_installed=bool(desktop_path),
             cli_installed=bool(cli_path),
             path_wired=path_wired,
@@ -2666,6 +2682,7 @@ class AvatarControlApi:
         guard_progress: dict | None = None,
         warp_service: str = "",
         warp_cant_connect: bool = False,
+        warp_no_new_ip: bool = False,
         warp_port_taken: str = "",
         refused_chats: dict[str, float] | None = None,
         keeper_heartbeat: float | None = None,
@@ -2737,6 +2754,7 @@ class AvatarControlApi:
                 L(f"The automatic IP change hasn't answered for {int(guard_heartbeat // 60)} min. Press Restart.",
                   f"El cambio automático de IP lleva {int(guard_heartbeat // 60)} min sin responder. Pulsa Reiniciar.", f"Автопереключение IP не отвечает уже {int(guard_heartbeat // 60)} мин. Нажмите «Перезапустить»."),
                 "restart_workers", L("Restart", "Reiniciar", "Перезапустить"))
+        leaking = False
         if mode in ("warp", "clean"):
             if not warp_installed:
                 add("bad", L("Cloudflare WARP isn't installed", "Cloudflare WARP no está instalado", "Cloudflare WARP не установлен"),
@@ -2772,6 +2790,13 @@ class AvatarControlApi:
                     add("bad", L("WARP is connected but isn't protecting you", "WARP está conectado pero no te protege", "WARP подключён, но не защищает вас"),
                         L("WARP is letting your own IP through, so OpenCode is blocked. Press Repair.",
                           "WARP está dejando pasar tu IP, así que OpenCode está bloqueado. Pulsa Reparar.", "WARP пропускает ваш собственный IP, поэтому OpenCode заблокирован. Нажмите «Восстановить»."),
+                        "repair_warp", L("Repair", "Reparar", "Восстановить"))
+                elif warp_no_new_ip:
+                    # WARP says Connected, but every hop attempt failed: the tunnel is up without carrying traffic.
+                    add("bad", L("WARP isn't giving a new IP", "WARP no da una IP nueva", "WARP не выдаёт новый IP"),
+                        L("WARP is connected, but changing the address failed. Press Repair to reconnect WARP, or try Tor.",
+                          "WARP está conectado, pero no se pudo cambiar la dirección. Pulsa Reparar para reconectar WARP o prueba Tor.",
+                          "WARP подключён, но сменить адрес не получилось. Нажмите «Восстановить», чтобы переподключить WARP, или попробуйте Tor."),
                         "repair_warp", L("Repair", "Reparar", "Восстановить"))
         elif mode == "vpn":
             vname = egress.get("vpn_name") or "VPN"
@@ -4035,9 +4060,10 @@ class AvatarControlApi:
 
     def resume_if_pause_over(self) -> dict | None:
         """Turn openhop back on when a pause has ended. The result of set_openhop_on, or None."""
-        from ouc_common import is_openhop_off, openhop_off_until
+        from ouc_common import OFF_FILE, openhop_off_until
         until = openhop_off_until()
-        if not until or time.time() < until or not is_openhop_off():
+        # Read the file itself: is_openhop_off() is already False again once the pause has ended.
+        if not until or time.time() < until or not OFF_FILE.is_file():
             return None
         res = self.set_openhop_on(True)
         append_log(DEST_DIR / "logs" / "workers.log", f"pause over: turned back on ({res.get('ok')})")
@@ -4059,17 +4085,23 @@ class AvatarControlApi:
             return {"ok": False, "message": L("Another setup action is in progress.", "Ya hay otro ajuste en marcha.", "Другое действие настройки уже выполняется.")}
         try:
             if not on:
-                if not is_openhop_off():
+                if not OFF_FILE.is_file():
                     was = {name: not _disabled_flag(name).is_file() for name in ("keeper", "guard")}
                     ensure_dirs()
                     OFF_FILE.write_text(json.dumps({"since": time.time(), "was_on": was, "until": until}),
                                         encoding="utf-8")
-                else:  # already off: only the end time changes
+                else:  # already off (or a pause that ended): only the end time changes; keep what was on before
                     try:
                         data = json.loads(OFF_FILE.read_text(encoding="utf-8"))
+                        if not isinstance(data, dict):
+                            data = {}
                     except Exception:
-                        data = {"since": time.time()}
+                        data = {}
+                    data.setdefault("since", time.time())
+                    if not isinstance(data.get("was_on"), dict):
+                        data["was_on"] = {name: not _disabled_flag(name).is_file() for name in ("keeper", "guard")}
                     data["until"] = until
+                    ensure_dirs()
                     OFF_FILE.write_text(json.dumps(data), encoding="utf-8")
                 if self._fallback_proxy is not None:
                     self._fallback_proxy.shutdown()
@@ -4090,7 +4122,9 @@ class AvatarControlApi:
                                    "quítalo en Avanzado.", "Блокировка утечек всё ещё включена, поэтому OpenCode CLI не может подключиться: выключите её в разделе «Дополнительно».")
                 return {"ok": True, "off": True, "message": msg}
 
-            if not is_openhop_off():
+            # A pause whose end time has passed is already "on" for is_openhop_off(), but its file still holds
+            # what has to be started again (was_on) — so only a missing file means there is nothing to restore.
+            if not is_openhop_off() and not OFF_FILE.is_file():
                 return {"ok": True, "off": False,
                         "message": L("openhop is already on.", "openhop ya está encendido.", "openhop уже включён.")}
             was = {"keeper": True, "guard": True}

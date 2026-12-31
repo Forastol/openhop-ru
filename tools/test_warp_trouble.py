@@ -111,6 +111,19 @@ class Panel(unittest.TestCase):
         self.assertRegex(h["sub"], "new chat|chat nuevo|новый чат")
         self.assertNotIn("rescue_stuck", self.fixes(h))
 
+    def test_connected_warp_with_failed_hops_offers_repair(self):
+        now = time.time()
+        with patch.object(app.time, "time", lambda: now), \
+                patch.object(app, "_recent_wall_times", return_value=[]), \
+                patch("ouc_common.warp_path_leaking", return_value=False):
+            h = self.api._build_health(
+                warp_installed=True, warp_connected=True, rotating=False, spacing=False, egress={"mode": "warp"},
+                keeper_running=True, guard_running=True, proxy_listening=True, svc_wired=True, installed=True,
+                recent_errors=[], probe={"code": "ok", "ok": True}, warp_service="running", last_hop=int(now) - 30,
+                warp_no_new_ip=True)
+        self.assertEqual(h["status"], "bad", h)
+        self.assertIn("repair_warp", self.fixes(h))
+
     def test_long_hunt_says_so(self):
         self.api._incident = {"phase": "fixing", "id": 1, "since": time.time() - 900, "tried": 20}
         h = self.health(connected=True)

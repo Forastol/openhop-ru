@@ -1,9 +1,9 @@
 ﻿; openhop — установщик русской сборки (Inno Setup 7)
 ; Сборка:  «.tools\innosetup\ISCC.exe» installer.iss
-; Результат: ..\release\openhop-setup-2.0-ru.exe
+; Результат: ..\release\openhop-setup-2.0.1-ru.exe
 
 #define MyAppName "openhop"
-#define MyAppVersion "2.0"
+#define MyAppVersion "2.0.1"
 #define MyAppPublisher "openhop (неофициальная русская локализация)"
 #define MyAppURL "https://openhop.cfd/"
 #define MyAppExeName "openhop.exe"

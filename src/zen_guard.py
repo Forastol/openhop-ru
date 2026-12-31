@@ -71,6 +71,12 @@ RESCUE_FILE = GUARD_LOG_FILE.parent / "rescue"  # written by the app's "chats ar
 SETTINGS_FILE = DEST_DIR / "app_settings.json"  # read directly: the worker must not import the UI modules
 
 
+def _turned_off() -> bool:
+    """The master switch is off (or paused), or the automatic IP change was switched off."""
+    from ouc_common import is_openhop_off
+    return is_openhop_off() or (DEST_DIR / "guard.disabled").is_file()
+
+
 def _heartbeat() -> None:
     """Cheap liveness signal the app checks: a running but hung guard stops writing this."""
     try:
@@ -1190,6 +1196,8 @@ def _read_new_log_bytes(state: dict, *, scan: bool = True) -> tuple[bool, list[s
 
 
 def _rotate(state: dict, warp_bin: str | None, fresh: bool = False, resume: bool = True) -> None:
+    if _turned_off():
+        return
     mode = _egress_mode()
     now = int(time.time())
     wait_until = pacing.next_address_at(mode, now)
@@ -1228,6 +1236,8 @@ def _rotate_connection(state: dict, warp_bin: str | None, mode: str, fresh: bool
     """
     now = int(time.time())
     _heartbeat()
+    if _turned_off():
+        return
     hop = float(state.get("last_ok_hop", 0) or 0)
     used_up = not fresh and not (hop and hop == float(state.get("address_ok_hop", 0) or 0))
     attempt_now = _failed_in_a_row(state, mode) + 1
@@ -1263,6 +1273,8 @@ def _rotate_connection(state: dict, warp_bin: str | None, mode: str, fresh: bool
             new_ip, msg = "", ""
             for attempt in range(1, TOR_TRIES + 1):
                 _heartbeat()
+                if _turned_off():
+                    return
                 ok, msg = rotate_tor_circuit()
                 target = get_active_tor_target()
                 new_ip = trace_via_socks(target[0], target[1]).get("ip", "") if target else ""
@@ -1390,7 +1402,7 @@ def _rotate_connection(state: dict, warp_bin: str | None, mode: str, fresh: bool
         _turbo_report("warp", old_v6)   # through WARP itself, before the hop changes the address
 
     new_v6 = ""
-    failures, connected = 0, False
+    failures, connected, leaked = 0, False, False
     try:
         import warp_profiles
     except Exception:
@@ -1398,6 +1410,8 @@ def _rotate_connection(state: dict, warp_bin: str | None, mode: str, fresh: bool
     with keeper_pause_ctx("zen-guard", seconds=300):
         for attempt in range(1, MAX_HOP_TRIES + 1):
             _heartbeat()
+            if _turned_off():
+                return
             if attempt > 1 and STOP_SEARCH_FILE.is_file():
                 break
             if warp_profiles:
@@ -1422,6 +1436,7 @@ def _rotate_connection(state: dict, warp_bin: str | None, mode: str, fresh: bool
                         f"try {attempt}: WARP is connected but traffic leaves with your own IP — "
                         f"not rotating further; OpenCode stays blocked until WARP is repaired",
                     )
+                    leaked = True
                     break
                 append_log(GUARD_LOG_FILE, f"try {attempt}: tunnel repair failed")
                 failures += 1
@@ -1462,6 +1477,10 @@ def _rotate_connection(state: dict, warp_bin: str | None, mode: str, fresh: bool
             if cand:
                 new_v6 = cand
 
+    if leaked and not new_v6:
+        _note_progress(state, "failed", ip="", attempt=attempt_now, max=max_now)
+        _warp_down(state, now, "WARP is connected but traffic leaves with your own IP")
+        return
     if not new_v6 and not connected and failures:
         _note_progress(state, "failed", ip="", attempt=attempt_now, max=max_now)
         _warp_down(state, now, f"WARP didn't connect in {failures} tries")
@@ -2072,9 +2091,8 @@ def _usage_send() -> None:
 
 def main() -> int:
     ensure_dirs()
-    from ouc_common import is_openhop_off
     # The user turned openhop (or only this part) off: the logon task must not bring it back.
-    if is_openhop_off() or (DEST_DIR / "guard.disabled").is_file():
+    if _turned_off():
         return 0
     mutex = acquire_mutex(MUTEX_GUARD)
     if mutex is None:
@@ -2096,6 +2114,9 @@ def main() -> int:
         time.sleep(POLL_SECONDS)
         try:
             _heartbeat()
+            if _turned_off():
+                append_log(GUARD_LOG_FILE, "openhop was turned off — stopping automatic IP change")
+                return 0
             now = int(time.time())
             warp_bin = warp_bin or find_warp_cli()   # WARP may be installed while openhop is already running
             if now >= next_turbo_feed:

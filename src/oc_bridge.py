@@ -25,8 +25,10 @@ HOLDS_FILE = GUARD_DIR / "plugin_waiting.json"
 GO_FILE = GUARD_DIR / "plugin_go.json"
 STOPPED_FILE = GUARD_DIR / "plugin_stopped.json"   # keeper: chats the user stopped while they waited
 SEEN_FILE = GUARD_DIR / "plugin_seen.json"   # the plugin's last sign of life: the app shows whether it's working
+HEARTBEAT_FILE = GUARD_DIR / "heartbeat.txt"  # written by Zen Guard (zen_guard.py)
 ALIVE_SECONDS = 15          # a chat that stops asking for this long isn't waiting any more (stopped, OpenCode closed)
 HOLD_MAX = 3 * 3600         # after this the chat ends with OpenCode's own message, as without the plugin
+GUARD_ALIVE_SECONDS = 240   # same tolerance as HEARTBEAT_STALE in the app: a rotation can take a couple of minutes
 KICK_FILE = GUARD_DIR / "kick"
 _SID = re.compile(r"ses_[A-Za-z0-9]{6,60}")
 
@@ -56,10 +58,38 @@ def _write(path: Path, data: dict) -> None:
 
 
 # ---------------------------------------------------------------------------------------------- keeper side
+def guard_alive(now: float | None = None) -> bool:
+    """Whether Zen Guard is really running: a fresh heartbeat, or (before the first heartbeat exists) recent
+    progress in its state. A dead or hung guard can't get a new address, so chats must not be kept waiting for it."""
+    now = time.time() if now is None else now
+    try:
+        beat = float(HEARTBEAT_FILE.read_text(encoding="utf-8").strip())
+        return now - beat <= GUARD_ALIVE_SECONDS
+    except Exception:
+        pass
+    st = _read(GUARD_STATE_FILE)
+    prog = st.get("progress") if isinstance(st.get("progress"), dict) else {}
+    try:
+        last = max(float(st.get("last_ok_hop") or 0), float(st.get("last_hop") or 0), float(prog.get("at") or 0))
+    except (TypeError, ValueError):
+        last = 0.0
+    return bool(last and now - last <= 600.0)
+
+
+def _maintenance() -> bool:
+    try:
+        import notices
+        return bool(notices.blocked())
+    except Exception:
+        return False
+
+
 def _can_help() -> bool:
-    """Whether waiting makes sense: openhop on, Zen Guard on, "keep going by itself" on, and a connection it can
-    change on its own (with a VPN the user picks the server)."""
+    """Whether waiting makes sense: openhop on, Zen Guard on and answering, no maintenance, "keep going by itself"
+    on, and a connection it can change on its own (with a VPN the user picks the server)."""
     if is_openhop_off() or (DEST_DIR / "guard.disabled").is_file():
+        return False
+    if not guard_alive() or _maintenance():
         return False
     try:
         from auto_resume import is_auto_resume_enabled
@@ -295,7 +325,18 @@ def bar(now: float | None = None) -> dict:
     if held:
         tries = max(1, int(st.get("hops_max") or 1))
         out.update(phase="search", n=min(tries, int(st.get("failed_hops") or 0) + 1), max=tries)
-        if float(st.get("backoff_until") or 0) > now:
+        backoff_until = float(st.get("backoff_until") or 0)
+        if backoff_until > now:
             from zen_guard import free_limit_back
             out.update(phase="paused", back=time.strftime("%H:%M", time.localtime(free_limit_back(now)["at"])))
+        elif ((DEST_DIR / "guard.disabled").is_file() or not guard_alive(now) or _maintenance()):
+            # Don't promise "trying another IP" when nothing is going to try: say so instead of holding the chat
+            # with a spinner until HOLD_MAX.
+            out["phase"] = "stuck"
+        else:
+            # WARP refused to give a new address and the guard is waiting before its next retry (not rotating now).
+            warp_down_at = float(st.get("warp_down_at") or 0)
+            retry_at = float(st.get("next_address_at") or 0)
+            if warp_down_at and now - warp_down_at < 600 and retry_at > now:
+                out.update(phase="waiting", back=time.strftime("%H:%M", time.localtime(retry_at)))
     return out

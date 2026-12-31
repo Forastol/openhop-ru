@@ -42,7 +42,7 @@ class ServerVersionTests(unittest.TestCase):
         self.root = Path(tmp.name)
 
     def test_display_version_stays_russian_build_version(self):
-        self.assertEqual(oc.VERSION, "2.0")
+        self.assertEqual(oc.VERSION, "2.0.1")
         self.assertEqual(oc.SERVER_VERSION, "4.1.4")
         self.assertGreaterEqual(tuple(int(x) for x in oc.SERVER_VERSION.split(".")), (4, 1, 4))
 

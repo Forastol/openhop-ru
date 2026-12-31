@@ -38,6 +38,8 @@ class Base(unittest.TestCase):
                 f.unlink()
         b._holds.clear(), b._ended.clear(), b._reported.clear()
         g._wall["at"] = 0.0
+        b.GUARD_DIR.mkdir(parents=True, exist_ok=True)
+        b.HEARTBEAT_FILE.write_text(str(int(time.time())), encoding="utf-8")   # Zen Guard is running
 
 
 class Hold(Base):
@@ -84,6 +86,19 @@ class Hold(Base):
             self.assertEqual(b.poll(A, 2), "stop")
         with patch.object(auto_resume, "is_auto_resume_enabled", return_value=False):
             self.assertEqual(b.poll(A, 2), "stop")
+
+    def test_does_not_hold_when_zen_guard_is_not_running(self):
+        # A dead guard can't change the address: letting the chat fail now is better than holding it for 3 hours.
+        b.HEARTBEAT_FILE.write_text(str(int(time.time()) - b.GUARD_ALIVE_SECONDS - 5), encoding="utf-8")
+        self.assertEqual(b.poll(A, 2), "stop")
+        self.assertEqual(b.bar()["phase"], "ok")
+
+    def test_does_not_hold_during_maintenance(self):
+        with patch.object(b, "_maintenance", return_value=True):
+            self.assertEqual(b.poll(A, 2), "stop")
+        self.assertEqual(b.poll(A, 2), "wait")
+        with patch.object(b, "_maintenance", return_value=True):
+            self.assertEqual(b.bar()["phase"], "stuck")
 
     def test_refuses_odd_ids(self):
         for sid in ("", "../x", "ses_", "ses_a b"):
@@ -152,6 +167,21 @@ class Bar(Base):
         self.assertEqual([b.bar()[k] for k in ("phase", "n", "max", "held")], ["search", 3, 6, [A]])
         b._write(b.GUARD_STATE_FILE, {"backoff_until": now + 100, "failed_hops": 6, "hops_max": 6})
         self.assertRegex(b.bar()["back"], r"^\d\d:\d\d$")
+
+    def test_dead_guard_is_not_shown_as_searching(self):
+        b._write(b.GUARD_STATE_FILE, {"last_ok_hop": time.time() - 60, "failed_hops": 2, "hops_max": 6})
+        b.poll(A, 2)
+        b.HEARTBEAT_FILE.write_text(str(int(time.time()) - b.GUARD_ALIVE_SECONDS - 5), encoding="utf-8")
+        self.assertEqual(b.bar()["phase"], "stuck")
+
+    def test_warp_failure_wait_shows_retry_time(self):
+        now = time.time()
+        b._write(b.GUARD_STATE_FILE, {"last_ok_hop": now - 60, "failed_hops": 6, "hops_max": 15,
+                                      "warp_down_at": now - 10, "next_address_at": now + 170})
+        b.poll(A, 2)
+        got = b.bar()
+        self.assertEqual(got["phase"], "waiting")
+        self.assertRegex(got["back"], r"^\d\d:\d\d$")
 
 
 class Closed(Base):

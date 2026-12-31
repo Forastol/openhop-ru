@@ -17,10 +17,10 @@ from pathlib import Path
 from typing import Iterator
 
 APP_NAME = "openhop"
-VERSION = "2.0"
+VERSION = "2.0.1"
 # Upstream openhop version this build is based on. openhop.cfd checks the version in User-Agent
 # ("openhop/4.1.4") and refuses the ranking with HTTP 426 update_required (plus a "please update"
-# notice) for anything older. The Russian build shows VERSION ("2.0") in the UI but talks to the
+# notice) for anything older. The Russian build shows VERSION ("2.0.1") in the UI but talks to the
 # official server as its upstream protocol version, so the ranking and notices keep working.
 SERVER_VERSION = "4.1.4"
 BRAND = "openhop"
@@ -52,7 +52,11 @@ OFF_FILE = LANE_DIR / "openhop_off.json"
 
 
 def is_openhop_off() -> bool:
-    return OFF_FILE.is_file()
+    if not OFF_FILE.is_file():
+        return False
+    until = openhop_off_until()
+    # A pause ends by itself even if neither the window nor the tray is open to clear the file.
+    return not (until and time.time() >= until)
 
 
 def openhop_off_until() -> float:

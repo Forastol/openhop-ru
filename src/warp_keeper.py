@@ -474,6 +474,9 @@ def main() -> int:
 
     while True:
         try:
+            if is_openhop_off() or (DEST_DIR / "keeper.disabled").is_file():
+                append_log(KEEPER_LOG_FILE, "openhop was turned off — stopping background protection")
+                return 0
             _heartbeat()
             if not warp_bin:   # WARP may be installed while openhop is already running
                 warp_bin = find_warp_cli()

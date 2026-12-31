@@ -384,7 +384,7 @@ class Blame(unittest.TestCase):
 class NoWarp(unittest.TestCase):
     """WARP can't connect: a few tries, then wait and say why (not "changing the connection" for hours)."""
 
-    def rotate(self, hops, service="running", pending=True):
+    def rotate(self, hops, service="running", pending=True, leak=False):
         state = g._default_state(0)
         if pending:
             state["pending"] = {"ses_a": 1}
@@ -398,7 +398,7 @@ class NoWarp(unittest.TestCase):
         with contextlib.ExitStack() as st:
             for name, fake in (("hop_once", hop), ("warp_service_state", lambda: service),
                                ("get_egress_v6", lambda **k: ""), ("get_warp_local_v6", lambda: ""),
-                               ("warp_path_leaking", lambda **k: False), ("_turbo_report", lambda *a: None),
+                               ("warp_path_leaking", lambda **k: leak), ("_turbo_report", lambda *a: None),
                                ("_turbo_listed", lambda *a: False), ("_dispatch_auto_resume", lambda s: None),
                                ("keeper_pause_ctx", lambda *a, **k: contextlib.nullcontext()),
                                ("_usage", lambda *a, **k: None)):
@@ -428,6 +428,15 @@ class NoWarp(unittest.TestCase):
             self.assertEqual(calls, 0)
             self.assertIn(f"service is {service}", log)
             self.assertTrue(state["warp_down_at"])
+
+    def test_leaking_warp_schedules_a_retry_instead_of_going_idle(self):
+        # WARP says Connected but traffic leaves with the real IP: the guard used to stop without any retry
+        # schedule, so the plugin bar stayed on "Trying another IP" until HOLD_MAX (3 h).
+        state, calls, log = self.rotate([], leak=True)
+        self.assertEqual(calls, 1)
+        self.assertTrue(state["warp_down_at"])
+        self.assertGreater(state["next_address_at"], time.time() + 60)
+        self.assertIn("traffic leaves with your own IP", log)
 
 
 if __name__ == "__main__":

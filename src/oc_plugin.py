@@ -294,9 +294,13 @@ module.exports = plugin.defineWindow((ctx) => {
     }
     if (props.sessionId && state.held.includes(props.sessionId)) {
       const paused = state.phase === "paused"
+      const waiting = state.phase === "waiting"
+      const stuck = state.phase === "stuck"
+      const text = paused ? t("paused", { time: state.back })
+        : waiting ? t("waiting", { time: state.back }) : stuck ? t("stuck") : t("search")
       return row([mark(),
-        ui.text(paused ? t("paused", { time: state.back }) : t("search"), { size: 12, color: "text-strong" }),
-        paused ? null : steps(state.n, state.max),
+        ui.text(text, { size: 12, color: "text-strong" }),
+        paused || waiting || stuck ? null : steps(state.n, state.max),
         ui.spacer(),
         button("stop", t("stop"), view.Handler(() => act("stop", { session: props.sessionId })))])
     }
@@ -397,6 +401,8 @@ LOCALES = {
   "off": "openhop is off",
   "search": "Free limit reached. Trying another IP",
   "paused": "All IPs are used up. Free messages come back around {{time}}",
+  "waiting": "Couldn't change the IP. Trying again around {{time}}",
+  "stuck": "openhop can't change the IP. Open openhop and press Repair.",
   "changing": "Changing IP…",
   "renew": "New IP",
   "stop": "Stop",
@@ -425,6 +431,8 @@ LOCALES = {
   "off": "openhop está apagado",
   "search": "Límite gratis. Probando otra IP",
   "paused": "Todas las IP están gastadas. Los mensajes gratis vuelven sobre las {{time}}",
+  "waiting": "No se pudo cambiar la IP. Se volverá a probar sobre las {{time}}",
+  "stuck": "openhop no puede cambiar la IP. Abre openhop y pulsa Reparar.",
   "changing": "Cambiando de IP…",
   "renew": "IP nueva",
   "stop": "Parar",
@@ -453,6 +461,8 @@ LOCALES = {
   "off": "openhop выключен",
   "search": "Достигнут бесплатный лимит. Пробуем другой IP",
   "paused": "Все IP израсходованы. Бесплатные сообщения вернутся около {{time}}",
+  "waiting": "Не удалось сменить IP. Повтор около {{time}}",
+  "stuck": "openhop не может сменить IP. Откройте openhop и нажмите «Восстановить».",
   "changing": "Смена IP…",
   "renew": "Новый IP",
   "stop": "Остановить",
