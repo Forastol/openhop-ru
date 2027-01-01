@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: "Помощь и быстрые ответы"
+    url: "https://forastol.github.io/openhop-ru/"
+    about: "Пошаговые решения частых проблем: лимит, WARP, OpenCode, антивирус, Linux/Mac."
+  - name: "Telegram русской сборки"
+    url: "https://t.me/hoodtrapstar111"
+    about: "Написать напрямую, если ничего не помогло."
