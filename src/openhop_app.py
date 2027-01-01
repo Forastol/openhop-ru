@@ -1379,8 +1379,10 @@ class AvatarControlApi:
         self._egress_lock = threading.Lock()
         self._egress_v6 = ""
         self._egress_checking = False
+        self._egress_refresh_pending = False
         self._egress_failed = False
         self._last_egress_ts = 0.0
+        self._last_egress_node = ""
         self._probe_lock = threading.Lock()
         self._post_update_lock = threading.Lock()
         self._probe: dict = {"ok": None, "code": "unknown", "ms": 0, "ts": 0}
@@ -2319,23 +2321,95 @@ class AvatarControlApi:
     def _refresh_egress_async(self, force: bool = False) -> None:
         with self._egress_lock:
             if self._egress_checking:
+                if force:
+                    # A forced check (e.g. the proxy node just changed) must not be dropped just because
+                    # an older check is still in flight: run it again and ignore the stale result.
+                    self._egress_refresh_pending = True
                 return
             if not force and (time.time() - self._last_egress_ts) < 25.0:
                 return
             self._egress_checking = True
+            self._egress_refresh_pending = False
 
         def _run() -> None:
-            try:
-                v6 = get_egress_v6(timeout=6.0)
+            while True:
+                try:
+                    v6 = get_egress_v6(timeout=6.0)
+                except Exception:
+                    v6 = ""
                 with self._egress_lock:
-                    self._egress_v6 = v6
-                    self._egress_failed = not v6
-                    self._last_egress_ts = time.time()
-            finally:
-                with self._egress_lock:
-                    self._egress_checking = False
+                    again = self._egress_refresh_pending
+                    if again:
+                        self._egress_refresh_pending = False
+                    else:
+                        self._egress_v6 = v6
+                        self._egress_failed = not v6
+                        self._last_egress_ts = time.time()
+                        self._egress_checking = False
+                if not again:
+                    return
 
         threading.Thread(target=_run, daemon=True).start()
+
+    def _update_egress_check(self, force_egress: bool, scope: str, warp_connected: bool, local_v6: str) -> None:
+        """Start (or reset) the exit-IP check for the active connection type.
+
+        Only WARP/clean routes depend on WARP being connected: clearing the exit IP whenever WARP was
+        off hid the proxy/Tor/VPN address.  In "my own proxy" mode the selected node can change in the
+        background (Zen Guard rotates on a limit), so a new node forces a fresh check instead of
+        leaving the previous node's IP on screen forever.
+        """
+        try:
+            from proxy_chain import get_current_custom_entry, get_egress_config, proxy_label
+            egress_mode = str(get_egress_config().get("mode") or "warp")
+            node_key = ""
+            if egress_mode == "custom":
+                entry, idx, total = get_current_custom_entry()
+                node_key = f"{proxy_label(entry)}#{idx}/{total}"
+        except Exception:
+            egress_mode, node_key = "warp", ""
+
+        if egress_mode == "custom":
+            if node_key and node_key != self._last_egress_node:
+                self._last_egress_node = node_key
+                with self._egress_lock:
+                    self._egress_v6 = ""
+                    self._egress_failed = False
+                self._refresh_egress_async(force=True)
+            else:
+                # Re-check at most every ~25 s: also follows a rotating proxy and retries a failed check.
+                self._refresh_egress_async(force=force_egress)
+            return
+
+        if egress_mode in ("tor", "vpn"):
+            # These routes don't use WARP, so a disconnected WARP says nothing about their exit IP.
+            if not self._egress_v6:
+                self._refresh_egress_async(force=not self._egress_failed)
+            elif force_egress:
+                self._refresh_egress_async(force=True)
+            return
+
+        if scope == "isolated":
+            if warp_connected and not self._egress_v6:
+                # after a failed check, retry every ~25 s instead of on every poll (it looked stuck on "checking")
+                self._refresh_egress_async(force=not self._egress_failed)
+            elif not warp_connected:
+                with self._egress_lock:
+                    self._egress_v6 = ""
+            elif force_egress:
+                self._refresh_egress_async(force=True)
+            return
+
+        # Full-PC WARP (TUN): IPv6 comes from the adapter itself.
+        if local_v6 != self._last_local_v6:
+            self._last_local_v6 = local_v6
+            if local_v6:
+                self._refresh_egress_async(force=True)
+            else:
+                with self._egress_lock:
+                    self._egress_v6 = ""
+        elif force_egress:
+            self._refresh_egress_async(force=True)
 
     def _refresh_probe_async(self, force: bool = False) -> None:
         """Ask opencode.ai through the local proxy whether traffic really gets in and out."""
@@ -2477,26 +2551,7 @@ class AvatarControlApi:
         local_v6 = get_warp_local_v6() or ""
 
         scope = current_warp_scope()
-
-        if scope == "isolated":
-            if connected and not self._egress_v6:
-                # after a failed check, retry every ~25 s instead of on every poll (it looked stuck on "checking")
-                self._refresh_egress_async(force=not self._egress_failed)
-            elif not connected:
-                with self._egress_lock:
-                    self._egress_v6 = ""
-            elif force_egress:
-                self._refresh_egress_async(force=True)
-        else:
-            if local_v6 != self._last_local_v6:
-                self._last_local_v6 = local_v6
-                if local_v6:
-                    self._refresh_egress_async(force=True)
-                else:
-                    with self._egress_lock:
-                        self._egress_v6 = ""
-            elif force_egress:
-                self._refresh_egress_async(force=True)
+        self._update_egress_check(force_egress, scope, connected, local_v6)
 
         with self._egress_lock:
             egress_v6 = self._egress_v6
