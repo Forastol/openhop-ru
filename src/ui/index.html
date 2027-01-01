@@ -1905,6 +1905,7 @@
     background: var(--g-surface); border-left: 3px solid var(--amber); }
   .updbar[hidden] { display: none; }
   .updbar [hidden] { display: none; }
+  #btnDownloadRelease[hidden] { display: none; }
   .updbar-text { flex: 1; min-width: 0; }
   .updbar-title { font-weight: 600; }
   .updbar-sub { color: var(--muted, #9a9ca3); font-size: 12.5px; margin-top: 2px; }
@@ -2517,10 +2518,10 @@
           </div>
           <div class="ctrl-row" data-tip="autoUpdate">
             <div class="ctrl-info">
-              <div class="ctrl-title"><span data-i18n="app.autoUpdate">Update openhop automatically</span></div>
-              <div class="ctrl-desc" data-i18n="app.autoUpdateDesc">Downloads new versions from openhop.cfd and installs them when openhop restarts.</div>
+              <div class="ctrl-title" id="updStatusTitle" data-i18n="app.autoUpdate">Update openhop automatically</div>
+              <div class="ctrl-desc" id="updStatusDesc" data-i18n="app.autoUpdateDesc">Automatic updates are off: openhop only checks GitHub for a new Russian version and opens its release page.</div>
             </div>
-            <label class="switch"><input type="checkbox" id="chkAutoUpdate" disabled /><span class="slider"></span></label>
+            <button id="btnDownloadRelease" class="btn btn-sm btn-solid" data-icon="download" data-i18n="upd.download" hidden>Download</button>
           </div>
           <div class="ctrl-row" data-tip="shareUsage">
             <div class="ctrl-info">
@@ -3102,7 +3103,7 @@
       "app.nHops": "Tell me when the IP changes",
       "app.nHopsDesc": "A popup each time you hit the limit and get a new IP.",
       "app.nUpdates": "Tell me about updates",
-      "app.nUpdatesDesc": "A popup when a new version is out, and when openhop has just updated and checked itself.",
+      "app.nUpdatesDesc": "A popup after openhop has just updated and checked itself.",
       "app.plugin": "openhop inside OpenCode",
       "app.pluginDesc": "A bar above the message box with your IP, and chats that carry on by themselves after the limit.",
       "app.trayOn": "In the tray",
@@ -3124,6 +3125,9 @@
       "upd.some": "{n} of {total} checks passed. The status panel shows what needs a look.",
       "upd.runChecks": "Run checks again",
       "upd.hide": "Hide",
+      "upd.available": "openhop {v} is available",
+      "upd.availableDesc": "Press Download to open the latest release on GitHub.",
+      "upd.download": "Download",
       "app.banner": "Keep the chat box when the limit hits",
       "app.bannerDesc": "Hides OpenCode Desktop's \"Free limit reached\" card.",
       "app.extras": "Extras in OpenCode",
@@ -3140,7 +3144,7 @@
       "app.autoUpdate": "Automatic updates are disabled",
       "app.shareUsage": "Share anonymous usage numbers",
       "app.shareUsageDesc": "Once a day: how many IPs and messages. Never your IP or your chats.",
-      "app.autoUpdateDesc": "This Russian build never downloads or installs updates from openhop.cfd.",
+      "app.autoUpdateDesc": "Automatic updates are off: openhop only checks GitHub for a new Russian version and opens its release page.",
       "btn.quitApp": "Quit openhop",
       "confirm.quit.title": "Quit openhop?",
       "confirm.quit.body": "The window and tray icon close. Background protection keeps working.",
@@ -3510,13 +3514,13 @@
       "tip.notifyProblems": ["Problem alerts", "A popup when OpenCode can't connect or protection stops. The same problem is shown at most once every 10 minutes."],
       "tip.notifyHops": ["New IP alerts", "A popup each time openhop gets you a new IP after you hit the free limit."],
       "tip.ocPlugin": ["openhop inside OpenCode", "Shows your protection and a New IP button above OpenCode's message box. Right-click a chat to edit its project. When the free limit cuts a chat, it waits for a new IP and carries on, with nothing written in it. OpenCode asks you to allow it the first time.", "A plugin in ~/.config/opencode/plugins/openhop, for OpenCode 2.6 and later."],
-      "tip.notifyUpdates": ["Update alerts", "A popup when a new version of openhop has been downloaded and is ready to install, and when an update has just been installed and checked."],
+      "tip.notifyUpdates": ["Update alerts", "A popup after an update has just been installed and checked."],
       "tip.shareUsage": ["Anonymous usage numbers", "Once a day openhop sends openhop.cfd a few counts of the day before: new IPs, how many of them were already used up, limits, 'continue' and how many free messages, per hour. With them we can see how many IPs people really need and keep the free addresses working for everyone.", "Sent: UTC day, version, a random id made on this PC (the site keeps only a weekly-salted hash), counts per UTC hour, the mode. Never an address, chat, message text or file name. File: guard/usage_days.json. Setting share_usage."],
-      "tip.autoUpdate": ["Automatic updates are disabled", "This Russian build never checks openhop.cfd in the background, never downloads the original author's exe and never replaces the localized openhop.exe. To get a newer version, download it manually from openhop.cfd."],
+      "tip.autoUpdate": ["Automatic updates are disabled", "This Russian build never downloads or installs updates by itself and never downloads the original author's exe. openhop only checks GitHub Releases of the Russian build and, when a newer version is out, shows a Download button here that opens the release page."],
       "tip.extras": ["Extras in OpenCode", "A microphone in OpenCode's message box, to talk instead of typing.", "Voice goes through a local helper on 127.0.0.1:41993 that only OpenCode can use."],
       "tip.voice": ["Voice typing", "Click the microphone in OpenCode's chat box, talk, and click again (or press Enter): the text is written where the cursor is. Esc cancels.", "Uses whisper.cpp with a speech model, both downloaded once to %LOCALAPPDATA%\\openhop\\voice and checked before use. Everything runs on this PC."],
       "tip.hideBanner": ["Keep the chat box", "When the free limit hits, OpenCode Desktop swaps the chat box for a \"Free limit reached\" card for up to an hour. openhop has already moved you to a new IP by then, so this keeps the chat box instead. Turn it off to get the card back.", "OpenCode 2.6 and later: done by openhop's plugin, at once. Earlier versions: changes one check in app.asar while OpenCode is closed, with a backup in %LOCALAPPDATA%\\openhop\\desktop_backup."],
-      "tip.checkUpdate": ["Check for updates", "Looks for a new openhop version on openhop.cfd right now and downloads it if there is one."],
+      "tip.checkUpdate": ["Check for updates", "Checks GitHub Releases of the Russian build for a new version right now and shows a Download button if there is one."],
       "tip.updateBar": ["Update", "A new openhop version has been downloaded and checked. Press Update now and it swaps itself and reopens; your settings and protection stay as they are. After it updates, openhop runs a few checks and shows how they went."],
       "tip.autostart": ["Protect from sign-in", "Turns protection on by itself every time you sign in to Windows, so you don't have to open openhop.", "Registers the Keeper and Guard tasks in Windows Task Scheduler (at logon)."],
       "tip.firewall": ["Leak blocker", "Stops the OpenCode CLI from skipping the protection and using your real connection. Windows asks for admin approval.", "Windows Firewall rule OPENHOP_LEAKGUARD_CLI for opencode-cli.exe."],
@@ -3889,7 +3893,7 @@
       "app.nHops": "Avisarme cuando cambie la IP",
       "app.nHopsDesc": "Un aviso cada vez que llegas al límite y consigues una IP nueva.",
       "app.nUpdates": "Avisarme de actualizaciones",
-      "app.nUpdatesDesc": "Un aviso cuando sale una versión nueva, y cuando openhop se acaba de actualizar y comprobar.",
+      "app.nUpdatesDesc": "Un aviso cuando openhop se acaba de actualizar y comprobar.",
       "app.plugin": "openhop dentro de OpenCode",
       "app.pluginDesc": "Una barra sobre la caja del mensaje con tu IP, y los chats siguen solos después del límite.",
       "app.trayOn": "En la bandeja",
@@ -3911,6 +3915,9 @@
       "upd.some": "{n} de {total} comprobaciones bien. El panel de estado muestra qué hay que revisar.",
       "upd.runChecks": "Comprobar otra vez",
       "upd.hide": "Ocultar",
+      "upd.available": "openhop {v} está disponible",
+      "upd.availableDesc": "Pulsa Descargar para abrir la última versión en GitHub.",
+      "upd.download": "Descargar",
       "app.banner": "Mantener la caja del chat al llegar al límite",
       "app.bannerDesc": "Oculta el aviso \"Free limit reached\" de OpenCode Desktop.",
       "app.extras": "Extras en OpenCode",
@@ -3927,7 +3934,7 @@
       "app.autoUpdate": "Las actualizaciones automáticas están desactivadas",
       "app.shareUsage": "Compartir estadísticas anónimas",
       "app.shareUsageDesc": "Una vez al día: cuántas IPs y mensajes. Nunca tu IP ni tus chats.",
-      "app.autoUpdateDesc": "Esta compilación rusa no descarga ni instala actualizaciones de openhop.cfd.",
+      "app.autoUpdateDesc": "Las actualizaciones automáticas están desactivadas: openhop solo comprueba en GitHub si hay una versión rusa nueva y abre su página de versión.",
       "btn.quitApp": "Salir de openhop",
       "confirm.quit.title": "¿Salir de openhop?",
       "confirm.quit.body": "Se cierran la ventana y el icono. La protección en segundo plano sigue funcionando.",
@@ -4295,13 +4302,13 @@
       "tip.notifyProblems": ["Avisos de problemas", "Un aviso cuando OpenCode no puede conectarse o la protección se para. El mismo problema se avisa como mucho una vez cada 10 minutos."],
       "tip.notifyHops": ["Avisos de IP nueva", "Un aviso cada vez que openhop te consigue una IP nueva después de llegar al límite gratis."],
       "tip.ocPlugin": ["openhop dentro de OpenCode", "Enseña tu protección y un botón de IP nueva encima de la caja del mensaje de OpenCode. Clic derecho en un chat para editar su proyecto. Si el límite gratis corta un chat, espera a la IP nueva y sigue, sin escribir nada en él. OpenCode te pide permiso la primera vez.", "Un complemento en ~/.config/opencode/plugins/openhop, para OpenCode 2.6 o posterior."],
-      "tip.notifyUpdates": ["Avisos de actualizaciones", "Un aviso cuando se ha descargado una versión nueva de openhop y está lista para instalar, y cuando una actualización se acaba de instalar y comprobar."],
+      "tip.notifyUpdates": ["Avisos de actualizaciones", "Un aviso cuando una actualización se acaba de instalar y comprobar."],
       "tip.shareUsage": ["Estadísticas anónimas", "Una vez al día openhop manda a openhop.cfd unos números del día anterior: IPs nuevas, cuántas ya estaban gastadas, límites, 'continue' y cuántos mensajes gratis, por horas. Con ellos vemos cuántas IPs necesita de verdad la gente y mantenemos las direcciones gratis funcionando para todos.", "Se envía: el día (UTC), la versión, un identificador al azar creado en este PC (la web solo guarda un código cifrado que cambia cada semana), números por hora (UTC) y el modo. Nunca una dirección, un chat, el texto de un mensaje ni nombres de archivo. Archivo: guard/usage_days.json. Ajuste share_usage."],
-      "tip.autoUpdate": ["Actualizaciones automáticas desactivadas", "Esta compilación rusa nunca consulta openhop.cfd en segundo plano, nunca descarga el exe del autor original y nunca reemplaza el openhop.exe localizado. Para obtener una versión más nueva, descárgala manualmente de openhop.cfd."],
+      "tip.autoUpdate": ["Actualizaciones automáticas desactivadas", "Esta compilación rusa nunca descarga ni instala actualizaciones por su cuenta y nunca descarga el exe del autor original. openhop solo comprueba las versiones de GitHub de la compilación rusa y, si hay una versión más nueva, muestra aquí un botón Descargar que abre la página de la versión."],
       "tip.extras": ["Extras en OpenCode", "Un micrófono en la caja del mensaje de OpenCode, para hablar en vez de escribir.", "La voz pasa por un ayudante local en 127.0.0.1:41993 que solo puede usar OpenCode."],
       "tip.voice": ["Dictado por voz", "Pulsa el micro en la caja del chat de OpenCode, habla y vuelve a pulsar (o Enter): el texto se escribe donde está el cursor. Esc cancela.", "Usa whisper.cpp con un modelo de voz, los dos descargados una vez en %LOCALAPPDATA%\\openhop\\voice y comprobados antes de usarlos. Todo funciona en este PC."],
       "tip.hideBanner": ["Mantener la caja del chat", "Cuando llega el límite gratis, OpenCode Desktop cambia la caja del chat por un aviso \"Free limit reached\" hasta una hora. Para entonces openhop ya te ha pasado a una IP nueva, así que esto mantiene la caja del chat. Desactívalo para que vuelva el aviso.", "OpenCode 2.6 o posterior: lo hace el complemento de openhop, al momento. Versiones anteriores: cambia una comprobación en el app.asar con OpenCode cerrado, con copia en %LOCALAPPDATA%\\openhop\\desktop_backup."],
-      "tip.checkUpdate": ["Buscar actualizaciones", "Busca ahora mismo una versión nueva de openhop en openhop.cfd y la descarga si la hay."],
+      "tip.checkUpdate": ["Buscar actualizaciones", "Comprueba ahora mismo las versiones de GitHub de la compilación rusa y muestra un botón Descargar si hay una nueva."],
       "tip.updateBar": ["Actualización", "Se ha descargado y comprobado una versión nueva de openhop. Pulsa Actualizar y se cambia sola y se vuelve a abrir; tus ajustes y la protección siguen igual. Después de actualizar, openhop hace unas comprobaciones y te dice cómo han ido."],
       "tip.autostart": ["Proteger al iniciar sesión", "Activa la protección sola cada vez que inicias sesión en Windows, sin tener que abrir openhop.", "Registra las tareas de Keeper y Guard en el Programador de tareas de Windows (al iniciar sesión)."],
       "tip.firewall": ["Bloqueo de fugas", "Impide que la CLI de OpenCode se salte la protección y use tu conexión real. Windows pide permiso de administrador.", "Regla del Firewall de Windows OPENHOP_LEAKGUARD_CLI para opencode-cli.exe."],
@@ -4670,7 +4677,7 @@
       "app.nHops": "Сообщать о смене IP",
       "app.nHopsDesc": "Уведомление каждый раз, когда вы упираетесь в лимит и получаете новый IP.",
       "app.nUpdates": "Сообщать об обновлениях",
-      "app.nUpdatesDesc": "Уведомление о выходе новой версии, а также после обновления и проверки openhop.",
+      "app.nUpdatesDesc": "Уведомление после обновления и проверки openhop.",
       "app.plugin": "openhop внутри OpenCode",
       "app.pluginDesc": "Панель над полем ввода с вашим IP и чаты, которые сами продолжаются после лимита.",
       "app.trayOn": "В трее",
@@ -4692,6 +4699,9 @@
       "upd.some": "Пройдено проверок: {n} из {total}. В панели состояния показано, что требует внимания.",
       "upd.runChecks": "Проверить снова",
       "upd.hide": "Скрыть",
+      "upd.available": "Доступна новая версия openhop {v}",
+      "upd.availableDesc": "Нажмите «Скачать» — откроется последний релиз на GitHub.",
+      "upd.download": "Скачать",
       "app.banner": "Сохранять поле ввода при лимите",
       "app.bannerDesc": "Скрывает карточку «Достигнут бесплатный лимит» в OpenCode Desktop.",
       "app.extras": "Дополнения в OpenCode",
@@ -4708,7 +4718,7 @@
       "app.autoUpdate": "Автоматическое обновление отключено",
       "app.shareUsage": "Передавать анонимную статистику использования",
       "app.shareUsageDesc": "Раз в день: сколько IP и сообщений. Никогда не передаются ваш IP или чаты.",
-      "app.autoUpdateDesc": "Русская сборка не скачивает и не устанавливает обновления с openhop.cfd.",
+      "app.autoUpdateDesc": "Сборка сама не скачивает обновления: openhop проверяет новые версии на GitHub и открывает страницу релиза.",
       "btn.quitApp": "Выйти из openhop",
       "confirm.quit.title": "Выйти из openhop?",
       "confirm.quit.body": "Окно и значок в трее закроются. Фоновая защита продолжит работать.",
@@ -5201,7 +5211,7 @@
       ],
       "tip.notifyUpdates": [
         "Оповещения об обновлениях",
-        "Уведомление, когда новая версия openhop скачана и готова к установке, а также после установки обновления и проверки."
+        "Уведомление после установки обновления и проверки openhop."
       ],
       "tip.shareUsage": [
         "Анонимная статистика",
@@ -5210,7 +5220,7 @@
       ],
       "tip.autoUpdate": [
         "Автоматические обновления отключены",
-        "Русская сборка никогда не проверяет openhop.cfd в фоне, не скачивает оригинальный exe автора и не заменяет им локализованный openhop.exe. Чтобы получить более новую версию, скачайте её вручную с openhop.cfd."
+        "Русская сборка сама не скачивает и не устанавливает обновления и никогда не скачивает оригинальный exe автора. openhop только проверяет релизы русской сборки на GitHub и, если вышла новая версия, показывает здесь кнопку «Скачать», которая открывает страницу релиза."
       ],
       "tip.extras": [
         "Дополнения в OpenCode",
@@ -5229,7 +5239,7 @@
       ],
       "tip.checkUpdate": [
         "Проверить обновления",
-        "Сейчас проверить на openhop.cfd, есть ли новая версия openhop, и скачать её при наличии."
+        "Сейчас проверить релизы русской сборки на GitHub: если вышла новая версия, появится кнопка «Скачать»."
       ],
       "tip.updateBar": [
         "Обновление",
@@ -7373,7 +7383,6 @@
     chkPlugin: "opencode_plugin",
     chkHideBanner: "hide_limit_banner",
     chkExtras: "opencode_extras",
-    chkAutoUpdate: "auto_update",
     chkShareUsage: "share_usage",
     chkAutoTor: "auto_tor",
     chkTurbo: "turbo",
@@ -7632,6 +7641,13 @@
     try {
       const u = await api().get_update_state();
       const pending = !!(u && u.ready && u.can_install);
+      const releaseAvailable = !!(u && u.available && u.latest && String(u.latest) !== String(u.current) && !pending);
+      const statusTitle = $("updStatusTitle"), statusDesc = $("updStatusDesc"), dlBtn = $("btnDownloadRelease");
+      if (statusTitle && statusDesc && dlBtn) {
+        statusTitle.textContent = releaseAvailable ? t("upd.available").replace("{v}", u.latest || "") : t("app.autoUpdate");
+        statusDesc.textContent = releaseAvailable ? t("upd.availableDesc") : t("app.autoUpdateDesc");
+        dlBtn.hidden = !releaseAvailable;
+      }
       const post = u && u.post && typeof u.post === "object" && u.post.total ? u.post : null;
       const recent = !!post && post.to === u.current && Date.now() / 1000 - Number(post.at || 0) < 86400;
       lastPostKey = recent ? `openhop.update.${post.to}.${post.at}` : "";
@@ -7679,9 +7695,11 @@
       try { btn.focus({ preventScroll: true }); } catch (e) { /* old WebView */ }
     }
   };
+  window.refreshUpdateState = loadUpdateState;
   $("btnCheckUpdate").onclick = () => runAction("btnCheckUpdate", () => api().check_update()).then(loadUpdateState);
   // The version tag in the title bar does the same, so it's reachable from Simple too.
   $("appVersion").onclick = () => runAction("appVersion", () => api().check_update()).then(loadUpdateState);
+  $("btnDownloadRelease").onclick = () => runAction("btnDownloadRelease", () => api().open_release_page());
   $("btnApplyUpdate").onclick = () => runAction("btnApplyUpdate", () => api().apply_update(), t("upd.restarting"));
   $("btnUpdateChecks").onclick = () => runAction("btnUpdateChecks", () => api().run_update_checks()).then(loadUpdateState);
   $("btnDismissUpdate").onclick = () => {

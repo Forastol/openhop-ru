@@ -1714,6 +1714,15 @@ class AvatarControlApi:
                 import updater
                 from openhop_tray import load_settings
                 if not getattr(updater, "AUTO_UPDATES_ENABLED", False):
+                    # Russian build: quietly refresh the GitHub release info (no popups, no downloads).
+                    if getattr(updater, "GITHUB_UPDATES_ENABLED", False):
+                        updater.github_check_if_stale(3600)
+                        w = self._window
+                        if w:
+                            try:
+                                w.evaluate_js("window.refreshUpdateState && window.refreshUpdateState()")
+                            except Exception:
+                                pass
                     return
                 settings = load_settings()
                 if not settings.get("notify_updates", True):
@@ -1781,6 +1790,8 @@ class AvatarControlApi:
             from openhop_tray import load_settings
 
             if not getattr(updater, "AUTO_UPDATES_ENABLED", False):
+                if getattr(updater, "GITHUB_UPDATES_ENABLED", False):
+                    updater.start_release_checks()
                 return
 
             def ready(s: dict) -> None:
@@ -1821,6 +1832,19 @@ class AvatarControlApi:
             return {"ok": False, "message": L("That link isn't allowed.", "Ese enlace no está permitido.", "Эта ссылка запрещена.")}
         webbrowser.open(url)
         return {"ok": True}
+
+    def open_release_page(self) -> dict:
+        """Settings' Download button: open the latest GitHub release of the Russian build."""
+        url = "https://github.com/Forastol/openhop-ru/releases/latest"
+        try:
+            import updater
+            candidate = str(getattr(updater, "RU_RELEASES_URL", url) or url)
+            if candidate.startswith("https://github.com/Forastol/openhop-ru/releases"):
+                url = candidate
+            webbrowser.open(url)
+            return {"ok": True}
+        except Exception as exc:
+            return {"ok": False, "message": str(exc)[:200]}
 
     def _start_notice_checks(self) -> None:
         try:
@@ -2064,9 +2088,7 @@ class AvatarControlApi:
     def check_update(self) -> dict:
         try:
             import updater
-            if not getattr(updater, "AUTO_UPDATES_ENABLED", False):
-                return {"ok": False, "message": updater.updates_disabled_message(), **updater.state()}
-            s = updater.check(download=True)
+            s = updater.check(download=False)
         except Exception as exc:
             return {"ok": False, "message": L(f"Couldn't check for updates: {exc}",
                                               f"No se pudo buscar actualizaciones: {exc}", f"Не удалось проверить обновления: {exc}")}
@@ -2074,12 +2096,17 @@ class AvatarControlApi:
             return {"ok": False, "message": L("Couldn't reach openhop.cfd to check for updates. Try again later.",
                                               "No se pudo contactar con openhop.cfd para buscar actualizaciones. "
                                               "Prueba más tarde.", "Не удалось связаться с openhop.cfd для проверки обновлений. Попробуйте позже."), **s}
+        if s.get("release_error"):
+            return {"ok": False, "message": L("Couldn't check GitHub for updates. Try again later.",
+                                              "No se pudo comprobar GitHub para buscar actualizaciones. Prueba más tarde.",
+                                              "Не удалось проверить обновления на GitHub. Попробуйте позже."), **s}
         if s.get("ready"):
             return {"ok": True, "message": L(f"openhop {s.get('latest')} is ready. Press Update now.",
                                              f"openhop {s.get('latest')} está listo. Pulsa Actualizar.", f"openhop {s.get('latest')} готов. Нажмите «Обновить сейчас»."), **s}
         if s.get("available"):
-            return {"ok": True, "message": L(f"openhop {s.get('latest')} is out: download it from openhop.cfd.",
-                                             f"Ya ha salido openhop {s.get('latest')}: descárgalo de openhop.cfd.", f"Вышла версия openhop {s.get('latest')}: скачайте её с openhop.cfd."), **s}
+            return {"ok": True, "message": L(f"openhop {s.get('latest')} is available. Press Download to open the release page on GitHub.",
+                                             f"openhop {s.get('latest')} está disponible. Pulsa Descargar para abrir la página de la versión en GitHub.",
+                                             f"Доступна новая версия openhop {s.get('latest')}. Нажмите «Скачать» — откроется релиз на GitHub."), **s}
         return {"ok": True, "message": L(f"You have the latest version ({VERSION}).",
                                          f"Tienes la última versión ({VERSION}).", f"У вас последняя версия ({VERSION})."), **s}
 

@@ -14,7 +14,9 @@ Only the frozen exe updates itself; running from source just reports that a new 
 Downloads come only from openhop.cfd over HTTPS. Any failure leaves the current exe as it was.
 
 Russian localization: automatic updates are disabled and hard-blocked in this build, so the original
-author's exe is never downloaded or installed over the localized openhop.exe.
+author's exe is never downloaded or installed over the localized openhop.exe. Instead the app only asks
+GitHub Releases of the Russian build (Forastol/openhop-ru) whether a newer version exists and shows a
+"Download" button in Settings that opens that release page.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -37,12 +40,24 @@ ALLOWED_PREFIX = "https://openhop.cfd/"
 # Russian build: never check for, download, or install the original author's exe automatically.
 AUTO_UPDATES_ENABLED = False
 
+# Russian build: only check GitHub Releases of our own repository and open the release page.
+# Nothing is downloaded or installed automatically.
+RU_REPO = "Forastol/openhop-ru"
+RU_RELEASES_URL = f"https://github.com/{RU_REPO}/releases/latest"
+RU_RELEASES_PREFIX = f"https://github.com/{RU_REPO}/releases/"
+RU_RELEASE_API = f"https://api.github.com/repos/{RU_REPO}/releases/latest"
+GITHUB_UPDATES_ENABLED = True
+GITHUB_CHECK_EVERY = 6 * 3600
+_VERSION_TAG_RE = re.compile(r"^v?(\d{1,4}(?:\.\d{1,4}){0,3})$")
+
 
 def updates_disabled_message() -> str:
-    return L("Automatic updates are disabled in this Russian build. Download new versions from openhop.cfd.",
-             "Las actualizaciones automáticas están desactivadas en esta compilación rusa. "
-             "Descarga las versiones nuevas de openhop.cfd.",
-             "Автоматическое обновление отключено в этой русской сборке. Скачайте новую версию с openhop.cfd.")
+    return L("Automatic updates are disabled in this Russian build. New versions are on GitHub: "
+             "https://github.com/Forastol/openhop-ru/releases/latest",
+             "Las actualizaciones automáticas están desactivadas en esta compilación rusa. Las versiones nuevas "
+             "están en GitHub: https://github.com/Forastol/openhop-ru/releases/latest",
+             "Автоматическое обновление в этой русской сборке отключено. Новые версии — на GitHub: "
+             "https://github.com/Forastol/openhop-ru/releases/latest")
 # Updates must be signed with the openhop dev team's release key (Ed25519; the private keys never leave the dev PC,
 # see tools/make_update_keys.mjs). So even someone who takes over the website or the Cloudflare account
 # can't push their own exe to everyone. Primary key first; the backup is kept offline in case it's lost.
@@ -84,10 +99,129 @@ RECHECK_AFTER = 3600
 _lock = threading.Lock()
 _state: dict = {"checked": 0, "latest": "", "available": False, "ready": False, "error": "", "busy": False}
 _own_sha: str = ""
+_gh: dict = {"checked": 0, "latest": "", "url": RU_RELEASES_URL, "error": ""}
+_gh_cache_loaded = False
 
 
 def _log(msg: str) -> None:
     append_log(LOG_FILE, msg)
+
+
+def _release_cache_file() -> Path:
+    return UPDATE_DIR / "last_release.json"
+
+
+def _write_release_cache(data: dict) -> None:
+    try:
+        path = _release_cache_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data), encoding="utf-8")
+        tmp.replace(path)
+    except Exception as exc:
+        _log(f"could not save the release cache: {exc}")
+
+
+def _load_release_cache() -> None:
+    global _gh_cache_loaded
+    if _gh_cache_loaded:
+        return
+    _gh_cache_loaded = True
+    try:
+        raw = json.loads(_release_cache_file().read_text(encoding="utf-8"))
+    except Exception:
+        return
+    if not isinstance(raw, dict):
+        return
+    latest = str(raw.get("latest") or "")
+    if not _VERSION_TAG_RE.match(latest):
+        return
+    url = str(raw.get("url") or "")
+    if not url.startswith(RU_RELEASES_PREFIX):
+        url = RU_RELEASES_URL
+    with _lock:
+        _gh.update({"checked": int(raw.get("checked") or 0), "latest": latest, "url": url, "error": ""})
+
+
+def _release_info(info) -> dict:
+    if not isinstance(info, dict) or info.get("draft") or info.get("prerelease"):
+        raise ValueError("not a published GitHub release")
+    m = _VERSION_TAG_RE.match(str(info.get("tag_name") or "").strip())
+    if not m:
+        raise ValueError("unexpected release tag on GitHub")
+    url = str(info.get("html_url") or "").strip()
+    if not url.startswith(RU_RELEASES_PREFIX):
+        url = RU_RELEASES_URL
+    return {"version": m.group(1), "url": url}
+
+
+def github_state() -> dict:
+    """Last known GitHub release of the Russian build: {checked, latest, available, url, error}."""
+    _load_release_cache()
+    with _lock:
+        s = dict(_gh)
+    latest = str(s.get("latest") or "")
+    s["available"] = bool(latest) and _vtuple(latest) > _vtuple(VERSION)
+    s["url"] = s.get("url") or RU_RELEASES_URL
+    s["current"] = VERSION
+    return s
+
+
+def check_github(timeout: float = 15.0) -> dict:
+    """Ask GitHub Releases of the Russian build for the newest version. Never downloads or installs anything."""
+    global _gh_cache_loaded
+    if not GITHUB_UPDATES_ENABLED:
+        return github_state()
+    _load_release_cache()
+    try:
+        req = urllib.request.Request(RU_RELEASE_API, headers={
+            "User-Agent": f"openhop-ru/{VERSION}",
+            "Accept": "application/vnd.github+json",
+            "Cache-Control": "no-cache",
+        })
+        with _opener().open(req, timeout=timeout) as resp:
+            raw = resp.read(256 * 1024)
+        info = _release_info(json.loads(raw.decode("utf-8")))
+        now = int(time.time())
+        _gh_cache_loaded = True   # a successful check replaces any old cache
+        with _lock:
+            _gh.update({"checked": now, "latest": info["version"], "url": info["url"], "error": ""})
+        _write_release_cache({"checked": now, "latest": info["version"], "url": info["url"]})
+        _log(f"github release check: latest {info['version']} (current {VERSION})")
+    except Exception as exc:
+        with _lock:
+            _gh.update({"checked": int(time.time()), "error": str(exc)[:200]})
+        _log(f"github release check failed: {exc}")
+    return github_state()
+
+
+def github_check_if_stale(max_age: float = GITHUB_CHECK_EVERY) -> dict:
+    """check_github(), unless it was checked less than max_age seconds ago."""
+    _load_release_cache()
+    with _lock:
+        checked = float(_gh.get("checked") or 0)
+    if checked and 0 <= time.time() - checked < max_age:
+        return github_state()
+    return check_github()
+
+
+def start_release_checks(first_after: float = 45, every: float = GITHUB_CHECK_EVERY,
+                         enabled=lambda: True) -> None:
+    """Background check of GitHub Releases (no notifications, no downloads)."""
+    if not GITHUB_UPDATES_ENABLED:
+        return
+
+    def loop() -> None:
+        time.sleep(first_after)
+        while True:
+            try:
+                if enabled():
+                    check_github()
+            except Exception as exc:
+                _log(f"github release background error: {exc}")
+            time.sleep(every)
+
+    threading.Thread(target=loop, daemon=True, name="openhop-release-check").start()
 
 
 def frozen() -> bool:
@@ -141,7 +275,7 @@ def _read_staged() -> dict:
 
 
 def state() -> dict:
-    """For the UI: {available, ready, latest, current, can_install, error}."""
+    """For the UI: {available, ready, latest, current, can_install, error, release_url}."""
     with _lock:
         s = dict(_state)
     if AUTO_UPDATES_ENABLED:
@@ -155,8 +289,16 @@ def state() -> dict:
         s["available"] = False
         s["error"] = ""
     s["current"] = VERSION
+    if not AUTO_UPDATES_ENABLED and GITHUB_UPDATES_ENABLED:
+        gh = github_state()
+        s["latest"] = gh["latest"]
+        s["available"] = gh["available"]
+        s["release_url"] = gh["url"]
+        s["release_checked"] = gh["checked"]
+        s["release_error"] = gh["error"]
     s["can_install"] = bool(AUTO_UPDATES_ENABLED and frozen())
     s["updates_enabled"] = AUTO_UPDATES_ENABLED
+    s["github_enabled"] = GITHUB_UPDATES_ENABLED
     s["post"] = post_update_report()
     return s
 
@@ -164,7 +306,9 @@ def state() -> dict:
 def check(download: bool = True) -> dict:
     """Look for a new version; download and verify it if there is one. Safe to call from any thread."""
     if not AUTO_UPDATES_ENABLED:
-        # Hard block: do not contact openhop.cfd and never download the original exe.
+        # Hard block for openhop.cfd: never download the original exe. The Russian build only checks GitHub.
+        if GITHUB_UPDATES_ENABLED:
+            check_github()
         with _lock:
             _state.update({"checked": int(time.time()), "available": False, "ready": False, "error": ""})
         return state()
