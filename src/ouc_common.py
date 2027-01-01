@@ -17,10 +17,10 @@ from pathlib import Path
 from typing import Iterator
 
 APP_NAME = "openhop"
-VERSION = "2.0.1"
+VERSION = "2.1.0"
 # Upstream openhop version this build is based on. openhop.cfd checks the version in User-Agent
 # ("openhop/4.1.4") and refuses the ranking with HTTP 426 update_required (plus a "please update"
-# notice) for anything older. The Russian build shows VERSION ("2.0.1") in the UI but talks to the
+# notice) for anything older. The Russian build shows VERSION ("2.1.0") in the UI but talks to the
 # official server as its upstream protocol version, so the ranking and notices keep working.
 SERVER_VERSION = "4.1.4"
 BRAND = "openhop"
