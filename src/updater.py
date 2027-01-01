@@ -46,6 +46,7 @@ RU_REPO = "Forastol/openhop-ru"
 RU_RELEASES_URL = f"https://github.com/{RU_REPO}/releases/latest"
 RU_RELEASES_PREFIX = f"https://github.com/{RU_REPO}/releases/"
 RU_RELEASE_API = f"https://api.github.com/repos/{RU_REPO}/releases/latest"
+RU_HELP_URL = "https://forastol.github.io/openhop-ru/"
 GITHUB_UPDATES_ENABLED = True
 GITHUB_CHECK_EVERY = 6 * 3600
 _VERSION_TAG_RE = re.compile(r"^v?(\d{1,4}(?:\.\d{1,4}){0,3})$")

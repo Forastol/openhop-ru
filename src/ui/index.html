@@ -1922,8 +1922,9 @@
 
   /* ---------- Report a problem (button next to the status pill + its dialog) ---------- */
   [data-icon="flag"] { --icon: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M4 22V4'/><path d='M4 4h13l-2.5 4.5L17 13H4'/></svg>"); }
-  .report-btn { height: 28px; }
-  @media (max-width: 960px) { .report-btn .lbl { display: none; } .report-btn { width: 30px; padding: 0; } }
+  [data-icon="help"] { --icon: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='12' cy='12' r='9.5'/><path d='M9.2 9.2a2.9 2.9 0 0 1 5.6 1.1c0 2.1-2.8 2.4-2.8 4'/><circle cx='12' cy='17.4' r='.8' fill='black' stroke='none'/></svg>"); }
+  .report-btn, .help-btn { height: 28px; }
+  @media (max-width: 960px) { .report-btn .lbl, .help-btn .lbl { display: none; } .report-btn, .help-btn { width: 30px; padding: 0; } }
   .modal.report-modal { width: 600px; max-height: 90vh; display: flex; flex-direction: column; padding-bottom: 16px; }
   .report-body { overflow-y: auto; min-height: 0; padding-right: 4px; margin-right: -4px; }
   .report-what { margin: 0; padding: 8px 10px 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
@@ -1988,6 +1989,7 @@
         <span id="overallDot" class="dot"></span>
         <span id="overallText" data-i18n="pill.checking">Checking…</span>
       </div>
+      <button id="btnHelp" class="btn btn-sm help-btn" data-icon="help" data-tip="help"><span class="lbl" data-i18n="help.btn">Help</span></button>
       <button id="btnReport" class="btn btn-sm btn-primary report-btn" data-icon="flag" data-tip="report"><span class="lbl" data-i18n="report.btn">Report a problem</span></button>
       <div class="view-switch" role="group" data-tip="view">
         <button data-set-view="simple" data-icon="monitor" data-i18n-title="view.simple"><span data-i18n="view.simple">Simple</span></button>
@@ -3404,6 +3406,7 @@
 
       "modal.cancel": "Cancel",
       "modal.confirm": "Confirm",
+      "help.btn": "Help",
       "report.btn": "Report a problem",
       "report.title": "Report a problem",
       "report.nowPaused": "<b>This is the normal wait, not a fault.</b> openhop tries again by itself{at}.",
@@ -3441,6 +3444,7 @@
       "report.err.dialog": "Couldn't open the file picker. Please try again.",
       "report.err.unknown": "Something went wrong while sending. Please try again later.",
       "tip.report": ["Report a problem", "Sends a diagnostic report to the openhop developer. You can see what's in it before anything is sent.", "Redacted on this PC, then POST to openhop.cfd/api/report and forwarded privately."],
+      "tip.help": ["Help and quick answers", "Opens the Russian build's help page on GitHub Pages in your browser: quick answers and step-by-step fixes for the limit, WARP, OpenCode and antivirus.", "https://forastol.github.io/openhop-ru/"],
       "confirm.deep.title": "Deep reset?",
       "confirm.deep.body": "A brand-new WARP identity: new keys, a new IP and an empty used-IP list. Your chats are kept.",
       "confirm.deep.ok": "Deep reset",
@@ -4194,6 +4198,7 @@
 
       "modal.cancel": "Cancelar",
       "modal.confirm": "Confirmar",
+      "help.btn": "Ayuda",
       "report.btn": "Avisar de un problema",
       "report.title": "Avisar de un problema",
       "report.nowPaused": "<b>Es la espera normal, no un fallo.</b> openhop lo vuelve a intentar solo{at}.",
@@ -4231,6 +4236,7 @@
       "report.err.dialog": "No se pudo abrir el selector de archivos. Vuelve a intentarlo.",
       "report.err.unknown": "Algo ha fallado al enviar. Vuelve a intentarlo más tarde.",
       "tip.report": ["Avisar de un problema", "Envía un informe de diagnóstico al desarrollador de openhop. Puedes ver lo que lleva antes de enviar nada.", "Se limpia en este PC y luego va por POST a openhop.cfd/api/report, que lo reenvía en privado."],
+      "tip.help": ["Ayuda y respuestas rápidas", "Abre en el navegador la página de ayuda de la compilación rusa en GitHub Pages: respuestas rápidas y soluciones paso a paso para el límite, WARP, OpenCode y el antivirus.", "https://forastol.github.io/openhop-ru/"],
       "confirm.deep.title": "¿Reinicio a fondo?",
       "confirm.deep.body": "Una identidad de WARP nueva: claves nuevas, IP nueva y la lista de IPs usadas vacía. Tus chats se conservan.",
       "confirm.deep.ok": "Reinicio a fondo",
@@ -4982,6 +4988,7 @@
       "simple.more": "тип подключения, журналы и восстановление",
       "modal.cancel": "Отмена",
       "modal.confirm": "Подтвердить",
+      "help.btn": "Помощь",
       "report.btn": "Сообщить о проблеме",
       "report.title": "Сообщить о проблеме",
       "report.nowPaused": "<b>Это обычное ожидание, а не сбой.</b> openhop повторит попытку сам{at}.",
@@ -5022,6 +5029,11 @@
         "Сообщить о проблеме",
         "Отправляет диагностический отчёт разработчику openhop. Перед отправкой вы можете посмотреть его содержимое.",
         "Очищается на этом ПК, затем отправляется POST-запросом на openhop.cfd/api/report и передаётся дальше приватно."
+      ],
+      "tip.help": [
+        "Помощь и быстрые ответы",
+        "Открывает в браузере страницу помощи русской сборки на GitHub Pages: быстрые ответы и пошаговые решения для лимита, WARP, OpenCode и антивируса.",
+        "https://forastol.github.io/openhop-ru/"
       ],
       "confirm.deep.title": "Выполнить полный сброс?",
       "confirm.deep.body": "Совершенно новая личность WARP: новые ключи, новый IP и пустой список использованных IP. Ваши чаты сохранятся.",
@@ -7700,6 +7712,7 @@
   // The version tag in the title bar does the same, so it's reachable from Simple too.
   $("appVersion").onclick = () => runAction("appVersion", () => api().check_update()).then(loadUpdateState);
   $("btnDownloadRelease").onclick = () => runAction("btnDownloadRelease", () => api().open_release_page());
+  $("btnHelp").onclick = () => runAction("btnHelp", () => api().open_help_page());
   $("btnApplyUpdate").onclick = () => runAction("btnApplyUpdate", () => api().apply_update(), t("upd.restarting"));
   $("btnUpdateChecks").onclick = () => runAction("btnUpdateChecks", () => api().run_update_checks()).then(loadUpdateState);
   $("btnDismissUpdate").onclick = () => {

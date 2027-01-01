@@ -1846,6 +1846,19 @@ class AvatarControlApi:
         except Exception as exc:
             return {"ok": False, "message": str(exc)[:200]}
 
+    def open_help_page(self) -> dict:
+        """Help button next to Report a problem: open the Russian build's help page on GitHub Pages."""
+        url = "https://forastol.github.io/openhop-ru/"
+        try:
+            import updater
+            candidate = str(getattr(updater, "RU_HELP_URL", url) or url)
+            if candidate.startswith("https://forastol.github.io/openhop-ru/"):
+                url = candidate
+            webbrowser.open(url)
+            return {"ok": True}
+        except Exception as exc:
+            return {"ok": False, "message": str(exc)[:200]}
+
     def _start_notice_checks(self) -> None:
         try:
             import notices

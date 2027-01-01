@@ -73,6 +73,18 @@ class PostUpdateChecks(unittest.TestCase):
         self.assertEqual([c["key"] for c in result["report"]["checks"] if not c["ok"]], ["connection"])
         self.assertIn("opencode.ai", result["message"])
 
+    def test_help_button_opens_github_pages(self):
+        self.assertEqual(updater.RU_HELP_URL, "https://forastol.github.io/openhop-ru/")
+        with patch.object(app.webbrowser, "open") as opened:
+            res = self.api.open_help_page()
+        self.assertTrue(res["ok"])
+        opened.assert_called_once_with("https://forastol.github.io/openhop-ru/")
+        with (patch.object(updater, "RU_HELP_URL", "https://evil.example/"),
+              patch.object(app.webbrowser, "open") as opened):
+            res = self.api.open_help_page()
+        self.assertTrue(res["ok"])
+        opened.assert_called_once_with("https://forastol.github.io/openhop-ru/")
+
 
 if __name__ == "__main__":
     unittest.main()
