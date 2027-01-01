@@ -1,0 +1,585 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Что случилось? — помощь openhop</title>
+<meta name="description" content="Быстрые ответы и решения частых проблем русской сборки openhop: лимит, WARP, OpenCode, антивирус и другое.">
+<link rel="icon" href="assets/openhop-icon.png">
+<style>
+:root {
+  --bg: #111214;
+  --bg-2: #15171a;
+  --panel: #1a1c20;
+  --card: #1c1e22;
+  --card-2: #202226;
+  --line: rgba(236, 233, 222, .08);
+  --line-2: rgba(236, 233, 222, .14);
+  --text: #ecebe4;
+  --muted: #a8a59b;
+  --dim: #7c7a72;
+  --amber: #f2b318;
+  --amber-hi: #ffc535;
+  --amber-text: #f7cc5c;
+  --amber-soft: rgba(242, 179, 24, .10);
+  --amber-line: rgba(242, 179, 24, .42);
+  --ok: #3fb97a;
+  --cut: 15px;
+  --sans: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --display: "Bahnschrift", "Inter", "Segoe UI", sans-serif;
+  --mono: "Cascadia Mono", "Cascadia Code", Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background:
+    radial-gradient(1100px 520px at 78% -12%, rgba(242, 179, 24, .09), transparent 62%),
+    radial-gradient(900px 480px at 10% 105%, rgba(63, 185, 122, .035), transparent 60%),
+    var(--bg);
+  color: var(--text);
+  font: 16px/1.55 var(--sans);
+  -webkit-font-smoothing: antialiased;
+  min-height: 100vh;
+}
+a { color: var(--amber-text); text-decoration: none; }
+a:hover { color: var(--amber-hi); }
+button { font: inherit; }
+.wrap { width: min(1180px, calc(100% - 48px)); margin: 0 auto; }
+
+/* ---------- header ---------- */
+.top {
+  position: sticky; top: 0; z-index: 20;
+  border-bottom: 1px solid var(--line);
+  background: rgba(17, 18, 20, .78);
+  backdrop-filter: blur(14px);
+}
+.top-in { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 64px; }
+.brand { display: inline-flex; align-items: center; gap: 10px; color: var(--text); }
+.brand:hover { color: var(--text); }
+.brand img { width: 32px; height: 32px; border-radius: 7px; box-shadow: 0 4px 14px rgba(0, 0, 0, .45); }
+.brand-name { font: 800 22px/1 var(--display); letter-spacing: -.5px; }
+.brand-ver {
+  margin-left: 2px; padding: 4px 8px; border: 1px solid rgba(242, 179, 24, .5); border-radius: 4px;
+  color: var(--amber-text); background: rgba(242, 179, 24, .08);
+  font: 700 11px/1 var(--display); letter-spacing: .8px;
+}
+.nav { display: flex; gap: 6px; flex-wrap: wrap; }
+.nav a {
+  color: var(--muted); padding: 8px 12px; border: 1px solid transparent; border-radius: 4px;
+  font-size: 14px; font-weight: 600;
+}
+.nav a:hover { color: var(--text); background: rgba(255, 255, 255, .04); border-color: var(--line); }
+.nav a.dl {
+  color: #1f2125; background: linear-gradient(180deg, #ffd34f, #f2b318);
+  border-color: rgba(255, 255, 255, .2); font-weight: 700;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35);
+}
+.nav a.dl:hover { color: #1f2125; filter: brightness(1.06); }
+
+/* ---------- hero ---------- */
+.hero { padding: 58px 0 30px; }
+.kicker {
+  display: inline-flex; align-items: center; gap: 9px;
+  color: var(--amber); font: 700 12px/1 var(--display); letter-spacing: 2px; text-transform: uppercase;
+}
+.kicker i { width: 6px; height: 6px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 10px rgba(242, 179, 24, .8); }
+h1 {
+  margin: 12px 0 18px;
+  font: 800 clamp(46px, 7vw, 76px)/1.02 var(--display);
+  letter-spacing: -2.2px;
+}
+.lead { margin: 0; max-width: 790px; color: var(--muted); font-size: 18px; line-height: 1.52; }
+.lead b { color: var(--text); font-weight: 700; }
+
+/* ---------- cards ---------- */
+.cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; padding-top: 10px; }
+.card {
+  position: relative; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start;
+  min-height: 172px; padding: 24px 24px 22px; width: 100%;
+  color: var(--text); text-align: left; cursor: pointer;
+  background: linear-gradient(180deg, #1e2024 0%, #18191d 100%);
+  border: 1px solid var(--line);
+  clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut));
+  transition: transform .18s ease, border-color .18s ease, background .18s ease;
+}
+.card:hover, .card:focus-visible {
+  transform: translateY(-2px);
+  border-color: var(--amber-line);
+  background: linear-gradient(180deg, #24272c 0%, #1b1d21 100%);
+  outline: none;
+}
+.card .ic { width: 30px; height: 30px; color: var(--amber); filter: drop-shadow(0 0 12px rgba(242, 179, 24, .18)); }
+.card .ic svg { width: 100%; height: 100%; display: block; }
+.card-foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; width: 100%; }
+.card-title { font-size: 18px; font-weight: 700; line-height: 1.28; letter-spacing: -.1px; }
+.card .arr { color: var(--dim); font-size: 20px; line-height: 1; transition: transform .18s ease, color .18s ease; }
+.card:hover .arr { color: var(--amber); transform: translateX(4px); }
+.card.wide { grid-column: 1 / -1; min-height: 132px; }
+
+/* ---------- answers ---------- */
+.answers {
+  display: grid; grid-template-columns: minmax(0, 1fr) 370px; gap: 56px;
+  align-items: start; padding: 78px 0 26px;
+}
+h2 {
+  margin: 10px 0 26px;
+  font: 800 clamp(36px, 5vw, 56px)/1.04 var(--display);
+  letter-spacing: -1.7px;
+}
+.faq { border-top: 1px solid var(--line); }
+.faq details { border-bottom: 1px solid var(--line); }
+.faq summary {
+  list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 18px;
+  padding: 20px 2px; cursor: pointer; color: var(--text);
+  font-size: 18px; font-weight: 700; letter-spacing: -.1px;
+}
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary:hover { color: var(--amber-text); }
+.plus { flex: 0 0 20px; width: 20px; height: 20px; color: var(--amber); transition: transform .22s ease; }
+.plus svg { width: 100%; height: 100%; display: block; }
+.faq details[open] .plus { transform: rotate(45deg); }
+.faq-body {
+  padding: 0 24px 22px 2px; color: var(--muted); font-size: 15.5px; line-height: 1.62;
+  animation: fade .22s ease;
+}
+.faq-body p { margin: 0 0 10px; }
+.faq-body p:last-child { margin-bottom: 0; }
+.faq-body b { color: var(--text); }
+@keyframes fade { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+
+.side-card {
+  position: sticky; top: 88px;
+  padding: 26px 24px 22px;
+  background: linear-gradient(180deg, #1e2024 0%, #18191d 100%);
+  border: 1px solid var(--line);
+  clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut));
+}
+.side-card h3 { margin: 0 0 14px; font: 700 26px/1.15 var(--display); letter-spacing: -.4px; }
+.side-list { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.side-list button {
+  display: flex; align-items: center; gap: 12px; width: 100%;
+  padding: 15px 0; border: 0; border-bottom: 1px solid var(--line); background: none;
+  color: var(--text); text-align: left; cursor: pointer; font-size: 15px; font-weight: 700;
+}
+.side-list button:hover { color: var(--amber-text); }
+.side-list .ic { width: 20px; height: 20px; flex: 0 0 20px; color: var(--amber); }
+.side-list .ic svg { width: 100%; height: 100%; display: block; }
+.side-list .arr { margin-left: auto; color: var(--dim); font-size: 17px; transition: transform .16s ease, color .16s ease; }
+.side-list button:hover .arr { color: var(--amber); transform: translateX(3px); }
+.side-all { display: inline-flex; align-items: center; gap: 8px; margin-top: 18px; color: var(--amber); font-size: 14px; font-weight: 700; }
+.side-all span { transition: transform .16s ease; }
+.side-all:hover span { transform: translateX(3px); }
+
+/* ---------- bottom CTA ---------- */
+.cta {
+  margin: 46px auto 78px; padding: 30px 32px;
+  display: flex; align-items: center; justify-content: space-between; gap: 26px; flex-wrap: wrap;
+  border: 1px solid rgba(242, 179, 24, .28);
+  background: linear-gradient(135deg, rgba(242, 179, 24, .09), rgba(242, 179, 24, .015) 60%);
+  clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut));
+}
+.cta h3 { margin: 0 0 6px; font: 700 24px/1.2 var(--display); letter-spacing: -.3px; }
+.cta p { margin: 0; color: var(--muted); font-size: 15px; max-width: 650px; }
+.cta-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.btn {
+  display: inline-flex; align-items: center; gap: 8px; padding: 11px 16px; border-radius: 4px;
+  border: 1px solid var(--line-2); color: var(--text); font-size: 14px; font-weight: 700;
+  background: rgba(255, 255, 255, .04);
+}
+.btn:hover { color: var(--text); border-color: rgba(255, 255, 255, .25); background: rgba(255, 255, 255, .07); }
+.btn.amber {
+  color: #1f2125; border-color: rgba(255, 255, 255, .22);
+  background: linear-gradient(180deg, #ffd34f, #f2b318);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35);
+}
+.btn.amber:hover { color: #1f2125; filter: brightness(1.06); }
+
+/* ---------- footer ---------- */
+footer { border-top: 1px solid var(--line); padding: 26px 0 34px; color: var(--dim); font-size: 13px; }
+.foot-in { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.foot-in a { color: var(--muted); }
+.foot-in a:hover { color: var(--amber-text); }
+.foot-links { display: flex; gap: 16px; flex-wrap: wrap; }
+
+/* ---------- dialog ---------- */
+dialog.fix-dialog {
+  width: min(690px, calc(100% - 32px));
+  max-height: min(84vh, 780px);
+  padding: 0; border: 1px solid var(--line-2);
+  color: var(--text);
+  background: linear-gradient(180deg, #202226 0%, #17191c 100%);
+  box-shadow: 0 40px 120px rgba(0, 0, 0, .65);
+  clip-path: polygon(18px 0, 100% 0, 100% calc(100% - 18px), calc(100% - 18px) 100%, 0 100%, 0 18px);
+}
+dialog.fix-dialog::backdrop { background: rgba(5, 6, 8, .74); backdrop-filter: blur(3px); }
+.dlg-in { padding: 30px 32px 30px; max-height: inherit; overflow: auto; }
+.dlg-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 8px; }
+.dlg-ic { width: 34px; height: 34px; color: var(--amber); margin-bottom: 14px; }
+.dlg-ic svg { width: 100%; height: 100%; display: block; }
+.dlg-close {
+  flex: 0 0 34px; width: 34px; height: 34px; border-radius: 4px; cursor: pointer;
+  border: 1px solid var(--line-2); background: rgba(255, 255, 255, .03); color: var(--muted);
+  font-size: 20px; line-height: 1; display: grid; place-items: center;
+}
+.dlg-close:hover { color: var(--text); border-color: var(--amber-line); }
+.dlg-title { margin: 0 0 18px; font: 700 30px/1.15 var(--display); letter-spacing: -.6px; }
+.fix-body { color: var(--muted); font-size: 15.5px; line-height: 1.62; }
+.fix-body p { margin: 0 0 12px; }
+.fix-body p b, .fix-body li b { color: var(--text); }
+.fix-body ol, .fix-body ul { margin: 0 0 14px; padding-left: 22px; }
+.fix-body li { margin-bottom: 8px; }
+.fix-body li::marker { color: var(--amber); font-weight: 700; }
+.fix-body code {
+  font-family: var(--mono); font-size: .9em; color: var(--amber-text);
+  background: rgba(242, 179, 24, .08); border: 1px solid rgba(242, 179, 24, .18);
+  padding: 1px 5px; border-radius: 3px; word-break: break-word;
+}
+.fix-body .tip {
+  margin-top: 14px; padding: 13px 15px; border-left: 2px solid var(--amber);
+  background: rgba(242, 179, 24, .06); color: var(--muted); font-size: 14.5px;
+}
+.fix-body .tip b { color: var(--amber-text); }
+.dlg-foot { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); display: flex; gap: 10px; flex-wrap: wrap; }
+
+/* ---------- responsive ---------- */
+@media (max-width: 960px) {
+  .answers { grid-template-columns: 1fr; gap: 34px; padding-top: 60px; }
+  .side-card { position: static; max-width: 460px; }
+  .cards { grid-template-columns: repeat(2, 1fr); }
+  .card.wide { grid-column: 1 / -1; }
+}
+@media (max-width: 640px) {
+  .wrap { width: min(1180px, calc(100% - 30px)); }
+  .top-in { min-height: 58px; }
+  .brand-ver { display: none; }
+  .nav a { padding: 7px 9px; font-size: 13px; }
+  .hero { padding: 38px 0 22px; }
+  .lead { font-size: 16px; }
+  .cards { grid-template-columns: 1fr; gap: 11px; }
+  .card { min-height: 128px; padding: 20px; }
+  .card.wide { min-height: 120px; }
+  .answers { padding-top: 50px; }
+  .faq summary { font-size: 16px; padding: 17px 2px; }
+  .cta { padding: 24px 20px; margin-bottom: 52px; }
+  .dlg-in { padding: 24px 20px 24px; }
+  .dlg-title { font-size: 25px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  * { transition: none !important; animation: none !important; }
+}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="https://github.com/Forastol/openhop-ru" target="_blank" rel="noopener">
+      <img src="assets/openhop-icon.png" alt="">
+      <span class="brand-name">openhop</span>
+      <span class="brand-ver">RU · v2.1.0</span>
+    </a>
+    <nav class="nav" aria-label="Основное меню">
+      <a class="dl" href="https://github.com/Forastol/openhop-ru/releases/latest" target="_blank" rel="noopener">Скачать</a>
+      <a href="https://github.com/Forastol/openhop-ru" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://t.me/hoodtrapstar111" target="_blank" rel="noopener">Telegram</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <section class="hero wrap">
+    <div class="kicker"><i></i>Что-то не так</div>
+    <h1>Что случилось?</h1>
+    <p class="lead">Сначала нажмите <b>«Исправить всё»</b> в openhop — это решает большинство проблем. Если не помогло, выберите свою ситуацию ниже.</p>
+  </section>
+
+  <section class="wrap" id="fixes" aria-label="Частые проблемы">
+    <div class="cards">
+      <button class="card" type="button" data-fix="limit">
+        <span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2 22 20H2L12 3.2Z"/><path d="M12 9.3v4.9"/><circle cx="12" cy="17.1" r=".9" fill="currentColor" stroke="none"/></svg></span>
+        <span class="card-foot"><span class="card-title">«Достигнут бесплатный лимит»</span><span class="arr" aria-hidden="true">→</span></span>
+      </button>
+      <button class="card" type="button" data-fix="limit-back">
+        <span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.2A8.2 8.2 0 0 0 5.1 7"/><path d="M4 3.5V7h3.5"/><path d="M4 12.8A8.2 8.2 0 0 0 18.9 17"/><path d="M20 20.5V17h-3.5"/></svg></span>
+        <span class="card-foot"><span class="card-title">Лимит возвращается снова</span><span class="arr" aria-hidden="true">→</span></span>
+      </button>
+      <button class="card" type="button" data-fix="chat">
+        <span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8A2.5 2.5 0 0 1 17.5 16H9l-5 4V5.5Z"/></svg></span>
+        <span class="card-foot"><span class="card-title">Чат не продолжается</span><span class="arr" aria-hidden="true">→</span></span>
+      </button>
+      <button class="card" type="button" data-fix="warp">
+        <span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5"/><path d="M15 3v5"/><path d="M7 8h10v4.2a5 5 0 0 1-10 0V8Z"/><path d="M12 17.2V21"/></svg></span>
+        <span class="card-foot"><span class="card-title">WARP не подключается</span><span class="arr" aria-hidden="true">→</span></span>
+      </button>
+      <button class="card" type="button" data-fix="ip">
+        <span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg></span>
+        <span class="card-foot"><span class="card-title">Застрял на смене IP</span><span class="arr" aria-hidden="true">→</span></span>
+      </button>
+      <button class="card" type="button" data-fix="antivirus">
+        <span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 20 6v6c0 5.1-3.4 8.1-8 9-4.6-.9-8-3.9-8-9V6l8-3Z"/></svg></span>
+        <span class="card-foot"><span class="card-title">Windows или антивирус блокирует</span><span class="arr" aria-hidden="true">→</span></span>
+      </button>
+      <button class="card wide" type="button" data-fix="opencode">
+        <span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg></span>
+        <span class="card-foot"><span class="card-title">Не находит OpenCode</span><span class="arr" aria-hidden="true">→</span></span>
+      </button>
+    </div>
+  </section>
+
+  <section class="wrap answers" id="answers">
+    <div class="answers-main">
+      <div class="kicker">Коротко о главном</div>
+      <h2>Быстрые ответы</h2>
+      <div class="faq">
+        <details name="faq">
+          <summary>Это безопасно?<span class="plus" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M10 3v14M3 10h14"/></svg></span></summary>
+          <div class="faq-body">
+            <p>Да. openhop — открытый проект с лицензией MIT: исходный код лежит в <a href="https://github.com/Forastol/openhop-ru" target="_blank" rel="noopener">репозитории</a>, а русская сборка собирается из этих же исходников.</p>
+            <p>Всё работает на вашем компьютере. Чаты и их история никуда не отправляются, реклама официального openhop вырезана, а скачать файлы можно с GitHub и сверить SHA-256 из описания релиза.</p>
+          </div>
+        </details>
+        <details name="faq">
+          <summary>Почему антивирус ругается?<span class="plus" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M10 3v14M3 10h14"/></svg></span></summary>
+          <div class="faq-body">
+            <p>Файлы не подписаны платным сертификатом, а openhop запускает фоновые службы и меняет настройки сети — поэтому Windows SmartScreen и антивирусы иногда ругаются на программу без цифровой подписи.</p>
+            <p>Скачивайте openhop только из <a href="https://github.com/Forastol/openhop-ru/releases/latest" target="_blank" rel="noopener">официального релиза на GitHub</a> и сверяйте SHA-256. Если антивирус удалил файл, добавьте папку openhop в исключения.</p>
+          </div>
+        </details>
+        <details name="faq">
+          <summary>Меняет ли IP всего компьютера?<span class="plus" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M10 3v14M3 10h14"/></svg></span></summary>
+          <div class="faq-body">
+            <p>По умолчанию нет. В режиме <b>«Только OpenCode»</b> через openhop идёт только трафик OpenCode, а браузер, игры и звонки остаются на вашем обычном интернете и не прерываются при смене адреса.</p>
+            <p>Если нужно пустить через openhop весь компьютер, выберите режим <b>«Весь компьютер»</b> в разделе «Тип подключения».</p>
+          </div>
+        </details>
+        <details name="faq">
+          <summary>Пропадут ли мои чаты?<span class="plus" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M10 3v14M3 10h14"/></svg></span></summary>
+          <div class="faq-body">
+            <p>Нет. openhop не удаляет и не загружает ваши чаты: он только читает журнал и базу OpenCode, чтобы заметить лимит, снять локальную плашку и проверить, что «continue» дошёл.</p>
+            <p>История и проекты остаются на месте. На всякий случай резервную копию можно сделать средствами самого OpenCode.</p>
+          </div>
+        </details>
+        <details name="faq">
+          <summary>Это всегда работает?<span class="plus" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M10 3v14M3 10h14"/></svg></span></summary>
+          <div class="faq-body">
+            <p>Не всегда. Бесплатные адреса WARP общие, и в час пик многие из них уже израсходованы; провайдер может замедлять Cloudflare. Обычно openhop сам находит рабочий адрес за несколько попыток.</p>
+            <p>Если не получается — нажмите <b>«Исправить всё»</b>, попробуйте <b>Tor</b>, <b>чистые точки входа</b> или свои прокси в разделе «Тип подключения».</p>
+          </div>
+        </details>
+        <details name="faq">
+          <summary>Linux? Mac?<span class="plus" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M10 3v14M3 10h14"/></svg></span></summary>
+          <div class="faq-body">
+            <p><b>Linux</b> поддерживается: запустите <code>bash install.sh</code> из папки с исходниками — установятся службы systemd и локальный прокси WARP.</p>
+            <p>Русская сборка с установщиком и интерфейсом сделана для Windows 10/11. Отдельной версии для macOS у openhop нет.</p>
+          </div>
+        </details>
+        <details name="faq">
+          <summary>Как удалить?<span class="plus" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M10 3v14M3 10h14"/></svg></span></summary>
+          <div class="faq-body">
+            <p>Откройте openhop → <b>«Дополнительно» → «Удалить»</b>: программа остановит фоновые службы, уберёт автозапуск и вернёт OpenCode в исходное состояние.</p>
+            <p>Если ставили через установщик, можно удалить через <b>«Приложения → Установленные приложения»</b>. Портативный <code>openhop.exe</code> просто удалите. На Linux — <code>bash uninstall.sh</code>.</p>
+          </div>
+        </details>
+      </div>
+    </div>
+
+    <aside class="side-card" aria-label="Что-то не работает?">
+      <h3>Что-то не работает?</h3>
+      <div class="side-list">
+        <button type="button" data-fix="limit-back">
+          <span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.2A8.2 8.2 0 0 0 5.1 7"/><path d="M4 3.5V7h3.5"/><path d="M4 12.8A8.2 8.2 0 0 0 18.9 17"/><path d="M20 20.5V17h-3.5"/></svg></span>
+          Лимит возвращается снова
+          <span class="arr" aria-hidden="true">→</span>
+        </button>
+        <button type="button" data-fix="chat">
+          <span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8A2.5 2.5 0 0 1 17.5 16H9l-5 4V5.5Z"/></svg></span>
+          Чат не продолжается
+          <span class="arr" aria-hidden="true">→</span>
+        </button>
+        <button type="button" data-fix="warp">
+          <span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5"/><path d="M15 3v5"/><path d="M7 8h10v4.2a5 5 0 0 1-10 0V8Z"/><path d="M12 17.2V21"/></svg></span>
+          WARP не подключается
+          <span class="arr" aria-hidden="true">→</span>
+        </button>
+        <button type="button" data-fix="antivirus">
+          <span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 20 6v6c0 5.1-3.4 8.1-8 9-4.6-.9-8-3.9-8-9V6l8-3Z"/></svg></span>
+          Windows или антивирус блокирует
+          <span class="arr" aria-hidden="true">→</span>
+        </button>
+      </div>
+      <a class="side-all" href="#fixes">Все решения <span aria-hidden="true">→</span></a>
+    </aside>
+  </section>
+
+  <section class="wrap cta">
+    <div>
+      <h3>Всё равно не получается?</h3>
+      <p>Нажмите <b>«Сообщить о проблеме»</b> в openhop и опишите, что видите — скриншоты очень помогают. По вопросам русской сборки пишите в Telegram.</p>
+    </div>
+    <div class="cta-actions">
+      <a class="btn amber" href="https://t.me/hoodtrapstar111" target="_blank" rel="noopener">Написать в Telegram →</a>
+      <a class="btn" href="https://github.com/Forastol/openhop-ru#readme" target="_blank" rel="noopener">README на GitHub</a>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap foot-in">
+    <div>openhop · неофициальная русская сборка · <a href="https://github.com/Forastol/openhop-ru/blob/main/LICENSE" target="_blank" rel="noopener">MIT</a></div>
+    <div class="foot-links">
+      <a href="https://github.com/Forastol/openhop-ru" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/Forastol/openhop-ru/releases/latest" target="_blank" rel="noopener">Releases</a>
+      <a href="https://t.me/hoodtrapstar111" target="_blank" rel="noopener">Telegram</a>
+      <a href="https://openhop.cfd/" target="_blank" rel="noopener">Оригинал — openhop.cfd</a>
+    </div>
+  </div>
+</footer>
+
+<dialog class="fix-dialog" id="fixDialog" aria-labelledby="dlgTitle">
+  <div class="dlg-in">
+    <div class="dlg-top">
+      <div class="dlg-ic" id="dlgIcon" aria-hidden="true"></div>
+      <button class="dlg-close" id="dlgClose" type="button" aria-label="Закрыть">×</button>
+    </div>
+    <h2 class="dlg-title" id="dlgTitle"></h2>
+    <div class="fix-body" id="dlgBody"></div>
+    <div class="dlg-foot">
+      <a class="btn amber" href="https://t.me/hoodtrapstar111" target="_blank" rel="noopener">Написать в Telegram</a>
+      <a class="btn" href="https://github.com/Forastol/openhop-ru/releases/latest" target="_blank" rel="noopener">Скачать последнюю версию</a>
+    </div>
+  </div>
+</dialog>
+
+<script>
+const FIXES = {
+  "limit": {
+    title: "«Достигнут бесплатный лимит»",
+    html: `
+      <p>openhop сам меняет адрес и отправляет <b>«continue»</b> примерно за 10 секунд. Обычно достаточно немного подождать.</p>
+      <ol>
+        <li>Убедитесь, что openhop включён (кнопка в шапке окна) и в статусе написано <b>«Защищено»</b>.</li>
+        <li>Подождите 10–15 секунд: в панели видно этап смены адреса и номер попытки.</li>
+        <li>Если плашка осталась или openhop пишет <b>«The 'continue' didn't reach your chat»</b>, нажмите <b>«Отправить ещё раз»</b> или <b>«Новый IP»</b>. Можно также ввести <code>continue</code> в чат вручную.</li>
+        <li>Если не помогло — нажмите <b>«Исправить всё»</b>.</li>
+      </ol>
+      <div class="tip"><b>Совет:</b> сначала убедитесь, что чат открыт в OpenCode и не отправлен в архив — иначе продолжать будет нечего.</div>`
+  },
+  "limit-back": {
+    title: "Лимит возвращается снова",
+    html: `
+      <p>Бесплатные адреса WARP общие: в час пик многие из них уже израсходованы, поэтому первые новые IP могут снова упереться в лимит.</p>
+      <ol>
+        <li>Нажмите <b>«Исправить всё»</b> — openhop проверит WARP, прокси и OpenCode.</li>
+        <li>В <b>«Дополнительно» → «Тип подключения»</b> попробуйте <b>Tor</b>, <b>чистые точки входа</b> или свои прокси.</li>
+        <li>Включите <b>«Оценивать качество IP»</b> и <b>«Учитывать здоровье маршрутов»</b>, чтобы openhop выбирал рабочие маршруты.</li>
+        <li>Если адреса сразу расходятся, нажмите <b>«Искать активнее»</b> или включите <b>«Агрессивный режим»</b> в карточке защиты.</li>
+      </ol>
+      <div class="tip"><b>Совет:</b> Tor и свои прокси часто дают более свежие адреса, когда WARP в вашем регионе уже все израсходовал.</div>`
+  },
+  "chat": {
+    title: "Чат не продолжается",
+    html: `
+      <p>После нового адреса openhop отправляет в чат «continue» и проверяет, что оно дошло.</p>
+      <ol>
+        <li>Подождите около 10 секунд.</li>
+        <li>Если openhop пишет, что «continue» не дошёл, нажмите <b>«Отправить ещё раз»</b>.</li>
+        <li>Убедитесь, что нужный чат открыт в OpenCode и не находится в архиве.</li>
+        <li>Можно нажать <b>«Новый IP»</b> или ввести <code>continue</code> вручную.</li>
+        <li>Если чат так и стоит на месте — нажмите <b>«Исправить всё»</b> и проверьте журналы в <b>«Дополнительно» → «Журналы»</b>.</li>
+      </ol>
+      <div class="tip"><b>Совет:</b> если сообщение об ошибке повторяется, нажмите «Сообщить о проблеме» в openhop — отчёт покажет, что именно не дошло.</div>`
+  },
+  "warp": {
+    title: "WARP не подключается",
+    html: `
+      <p>Если WARP бесконечно показывает «Подключение…» или ошибку <code>CF_HAPPY_EYEBALLS_MITM_FAILURE</code>, скорее всего сеть блокирует или замедляет Cloudflare.</p>
+      <ol>
+        <li>Нажмите <b>«Исправить всё»</b>.</li>
+        <li>Откройте <b>«Дополнительно» → «Тип подключения» → «Чистые точки входа»</b>, нажмите <b>«Проверить»</b> и примените самую быструю.</li>
+        <li>В странах с жёсткими ограничениями попробуйте <b>Tor</b>.</li>
+        <li>Если провайдер режет именно WARP по имени сервера, включите VPN на время подключения WARP или попробуйте режим <b>«Разблокировать WARP»</b>.</li>
+        <li>Проверьте, что приложение «1.1.1.1» (WARP) установлено — openhop ставит и чинит его сам.</li>
+      </ol>
+      <div class="tip"><b>Совет:</b> после смены сети (Wi-Fi → кабель, включение VPN) нажмите «Восстановить WARP» в блоке диагностики.</div>`
+  },
+  "ip": {
+    title: "Застрял на смене IP",
+    html: `
+      <p>openhop показывает этап и номер попытки: «меняю адрес», «новый адрес получен», «проверяю». Обычно смена занимает около 10 секунд.</p>
+      <ol>
+        <li>Подождите до 3 минут: если WARP показывает «Connected», но трафик уходит с вашим реальным IP, openhop повторяет попытку и затем показывает проблему <b>«WARP не выдаёт новый IP»</b> с кнопкой <b>«Восстановить»</b>.</li>
+        <li>Нажмите <b>«Восстановить»</b> или <b>«Исправить всё»</b>.</li>
+        <li>Если WARP не даёт адреса, переключитесь на <b>Tor</b>, <b>чистые точки входа</b> или свои прокси.</li>
+        <li>Если пишет <b>«Порт уже используется»</b>, закройте старые копии openhop и удалите ненужные старые <code>.exe</code>.</li>
+      </ol>
+      <div class="tip"><b>Совет:</b> кнопка «Остановить поиск» прекращает попытки и сообщает, когда вернутся бесплатные сообщения.</div>`
+  },
+  "antivirus": {
+    title: "Windows или антивирус блокирует",
+    html: `
+      <p>Файлы openhop не подписаны платным сертификатом, поэтому Windows SmartScreen или антивирус могут предупредить при запуске.</p>
+      <ol>
+        <li>В окне «Windows защитила ваш компьютер» нажмите <b>«Подробнее» → «Выполнить в любом случае»</b>.</li>
+        <li>Проверьте <b>«Безопасность Windows» → «Защита от вирусов и угроз» → «Журнал защиты»</b>. Если openhop там есть — разрешите его или восстановите.</li>
+        <li>Добавьте папку установки <code>%LOCALAPPDATA%\\Programs\\openhop</code> (или папку с портативным <code>openhop.exe</code>) в исключения антивируса.</li>
+        <li>Скачивайте openhop только из <a href="https://github.com/Forastol/openhop-ru/releases/latest" target="_blank" rel="noopener">официального релиза на GitHub</a> и сверяйте SHA-256 из описания релиза.</li>
+      </ol>
+      <div class="tip"><b>Важно:</b> если антивирус удалил файл, восстановите его из журнала защиты — иначе openhop не запустится.</div>`
+  },
+  "opencode": {
+    title: "Не находит OpenCode",
+    html: `
+      <p>openhop работает только вместе с установленным OpenCode.</p>
+      <ol>
+        <li>Установите <a href="https://opencode.ai/" target="_blank" rel="noopener">OpenCode</a> (Desktop или CLI) и запустите его один раз, чтобы он создал свои настройки.</li>
+        <li>Нажмите <b>«Исправить всё»</b> в openhop.</li>
+        <li>Если пользуетесь OpenCode CLI, проверьте, что команда <code>opencode</code> доступна в <code>PATH</code> (откройте новый терминал и введите <code>opencode --version</code>).</li>
+        <li>Перезапустите openhop полностью (Выход в трее → запуск снова).</li>
+        <li>Если OpenCode установлен в нестандартное место, нажмите <b>«Сообщить о проблеме»</b> — в отчёте видно, где openhop его искал.</li>
+      </ol>
+      <div class="tip"><b>Совет:</b> после установки OpenCode подождите несколько секунд — первый запуск может занять до минуты.</div>`
+  }
+};
+
+const dialog = document.getElementById("fixDialog");
+const dlgTitle = document.getElementById("dlgTitle");
+const dlgBody = document.getElementById("dlgBody");
+const dlgIcon = document.getElementById("dlgIcon");
+const dlgClose = document.getElementById("dlgClose");
+
+function openFix(key) {
+  const item = FIXES[key];
+  if (!item) return;
+  const sourceBtn = document.querySelector('[data-fix="' + key + '"]');
+  const icon = sourceBtn ? sourceBtn.querySelector(".ic") : null;
+  dlgIcon.innerHTML = icon ? icon.innerHTML : "";
+  dlgTitle.textContent = item.title;
+  dlgBody.innerHTML = item.html;
+  dialog.showModal();
+  dialog.querySelector(".dlg-in").scrollTop = 0;
+  try { history.replaceState(null, "", "#fix-" + key); } catch (e) {}
+}
+
+document.querySelectorAll("[data-fix]").forEach((el) => {
+  el.addEventListener("click", () => openFix(el.dataset.fix));
+});
+
+dlgClose.addEventListener("click", () => dialog.close());
+dialog.addEventListener("click", (event) => {
+  if (event.target === dialog) dialog.close();
+});
+dialog.addEventListener("close", () => {
+  if (location.hash.startsWith("#fix-")) {
+    try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
+  }
+});
+
+if (location.hash.startsWith("#fix-")) {
+  const key = location.hash.slice(5);
+  if (FIXES[key]) window.addEventListener("load", () => openFix(key));
+}
+</script>
+</body>
+</html>
