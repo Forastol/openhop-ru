@@ -1364,6 +1364,35 @@ class _WindowFrame:
         return True
 
 
+def _reload_opencode_service(enable: bool, removed_keys: list[str] | None = None) -> None:
+    """Make OpenCode's background service pick up service.json proxy changes."""
+    proxy_url = f"http://127.0.0.1:{SERVICE_PROXY_PORT}"
+    oc = find_opencode_cli()
+    restarted = False
+    if oc:
+        try:
+            if enable:
+                run_hidden([oc, "service", "set", "env", "HTTPS_PROXY", proxy_url], timeout=4.0)
+                run_hidden([oc, "service", "set", "env", "HTTP_PROXY", proxy_url], timeout=4.0)
+                run_hidden([oc, "service", "set", "env", "NO_PROXY", "127.0.0.1,localhost,::1"], timeout=4.0)
+            else:
+                for key in (removed_keys or []):
+                    run_hidden([oc, "service", "unset", "env", key], timeout=4.0)
+            restarted = run_hidden([oc, "service", "restart"], timeout=5.0).returncode == 0
+        except Exception:
+            pass
+    # If the official restart failed, let OpenCode restart its background daemon with fresh settings.
+    if not restarted:
+        for p in psutil.process_iter(["name", "exe"]):
+            try:
+                pname = (p.info["name"] or "").lower()
+                pexe = p.info["exe"] or ""
+                if "opencode-cli" in pname and not is_own_path(pexe):
+                    p.kill()
+            except Exception:
+                pass
+
+
 class AvatarControlApi:
     """Backend controller exposed to the Avatar WebView2 UI."""
 
@@ -2231,6 +2260,16 @@ class AvatarControlApi:
                         _start_worker(name)
                     except Exception:
                         pass
+        self._ensure_service_proxy_wiring()
+
+    def _ensure_service_proxy_wiring(self) -> None:
+        """Keep OpenCode's service.json in sync with openhop's local proxy at startup.
+
+        Off (or the proxy didn't start): remove only our port so OpenCode never gets
+        ECONNREFUSED. On: put our port back if it went missing (Windows logoff cleanup,
+        manual edit, previous crash) and ask OpenCode's background service to reload
+        only when the file really changed.
+        """
         from ouc_common import is_openhop_off
         try:
             import service_wiring
@@ -2240,12 +2279,26 @@ class AvatarControlApi:
                 if res.get("changed"):
                     append_log(DEST_DIR / "logs" / "workers.log",
                                "unwired OpenCode service proxy at startup (openhop is off)")
-            elif not self._ensure_proxy_active(wait=8.0):
+                return
+            if not self._ensure_proxy_active(wait=8.0):
                 # Neither keeper nor the window fallback could host :41987: leave OpenCode direct.
                 res = service_wiring.unwire_own_proxy(SERVICE_PROXY_PORT)
                 if res.get("changed"):
                     append_log(DEST_DIR / "logs" / "workers.log",
                                "unwired OpenCode service proxy at startup: local proxy didn't start")
+                return
+            cfg_path = service_wiring.service_config_path()
+            if not cfg_path.is_file() and not find_opencode_cli() and not find_opencode_desktop():
+                return
+            res = service_wiring.wire_own_proxy(SERVICE_PROXY_PORT)
+            if not res.get("ok"):
+                append_log(DEST_DIR / "logs" / "workers.log",
+                           f"couldn't wire OpenCode service proxy at startup: {res.get('error')}")
+                return
+            if res.get("changed"):
+                append_log(DEST_DIR / "logs" / "workers.log",
+                           "wired OpenCode service proxy at startup")
+                _reload_opencode_service(True)
         except Exception as exc:
             append_log(DEST_DIR / "logs" / "workers.log", f"startup service proxy check failed: {exc}")
 
@@ -4298,31 +4351,7 @@ class AvatarControlApi:
             }
 
         # 3. If opencode CLI is present, run official commands as well
-        oc = find_opencode_cli()
-        restarted = False
-        if oc:
-            try:
-                if enable:
-                    run_hidden([oc, "service", "set", "env", "HTTPS_PROXY", proxy_url], timeout=4.0)
-                    run_hidden([oc, "service", "set", "env", "HTTP_PROXY", proxy_url], timeout=4.0)
-                    run_hidden([oc, "service", "set", "env", "NO_PROXY", "127.0.0.1,localhost,::1"], timeout=4.0)
-                else:
-                    for k in removed_keys:
-                        run_hidden([oc, "service", "unset", "env", k], timeout=4.0)
-                restarted = run_hidden([oc, "service", "restart"], timeout=5.0).returncode == 0
-            except Exception:
-                pass
-
-        # 4. If the official restart failed, let OpenCode restart its background daemon with fresh settings.
-        if not restarted:
-            for p in psutil.process_iter(["name", "exe"]):
-                try:
-                    pname = (p.info["name"] or "").lower()
-                    pexe = p.info["exe"] or ""
-                    if "opencode-cli" in pname and not is_own_path(pexe):
-                        p.kill()
-                except Exception:
-                    pass
+        _reload_opencode_service(enable, removed_keys)
 
         return {
             "ok": True,

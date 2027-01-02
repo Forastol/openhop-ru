@@ -82,7 +82,12 @@ def _atomic_write(path: Path, data: dict) -> None:
 
 
 def wire_own_proxy(port: int | None = None, path: Path | None = None) -> dict:
-    """Point OpenCode's background service at openhop's local proxy."""
+    """Point OpenCode's background service at openhop's local proxy.
+
+    Idempotent: when the proxy entries are already in place nothing is rewritten
+    (and ``changed`` is False), so background re-checks don't needlessly restart
+    OpenCode's service or touch a custom NO_PROXY list.
+    """
     cfg_path = Path(path) if path is not None else service_config_path()
     port_num = int(DEFAULT_PORT if port is None else port)
     cfg, err = _read_config(cfg_path)
@@ -93,10 +98,15 @@ def wire_own_proxy(port: int | None = None, path: Path | None = None) -> dict:
         env = {}
         cfg["env"] = env
     url = own_proxy_url(port_num)
+    before = dict(env)
     for key in PROXY_KEYS:
         env[key] = url
     for key in NO_PROXY_KEYS:
-        env[key] = NO_PROXY_VALUE
+        current = env.get(key)
+        if not isinstance(current, str) or not current.strip():
+            env[key] = NO_PROXY_VALUE
+    if env == before:
+        return {"ok": True, "changed": False, "removed": []}
     try:
         _atomic_write(cfg_path, cfg)
     except Exception as exc:
