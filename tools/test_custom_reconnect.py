@@ -191,5 +191,52 @@ class OwnConnectionStatusTests(unittest.TestCase):
         self.assertEqual(state["backoff_until"], now + guard.BACKOFF_SECONDS)
 
 
+class CustomRotationLogTests(unittest.TestCase):
+    """Guard rotation in custom mode: the exit IP is checked and logged (isolated lane)."""
+
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.multiple(
+            chain, LANE_DIR=root, ensure_dirs=lambda: None,
+            EGRESS_CONFIG_FILE=root / "egress_mode.json",
+            PROXY_INDEX_FILE=root / "custom_proxy_index.txt",
+        ))
+        self.enterContext(patch.object(common, "EGRESS_EPOCH_FILE", root / "egress_epoch"))
+        chain.set_egress_config("custom", "\n".join((FIRST, SECOND)), "http")
+
+    def rotate(self, current: str, exit_ip: str):
+        state = {"hops": 0, "current": current}
+        with (patch.object(guard, "_turned_off", return_value=False),
+              patch.object(guard, "_heartbeat"),
+              patch.object(guard, "_save_state"),
+              patch.object(guard, "append_log") as log,
+              patch.object(guard, "_usage"),
+              patch.object(guard, "_note_progress"),
+              patch.object(guard, "_dispatch_auto_resume"),
+              patch.object(guard, "_hops_max", return_value=3),
+              patch.object(chain, "custom_proxy_exit_ip", return_value=exit_ip) as exit_check):
+            guard._rotate_connection(state, None, "custom", False, True)
+        return state, log, exit_check
+
+    def test_custom_rotation_logs_the_real_exit_ip(self):
+        state, log, exit_check = self.rotate("198.51.100.7", "203.0.113.9")
+        exit_check.assert_called_once_with(4.0)
+        line = log.call_args.args[1]
+        self.assertIn("2/2", line)
+        self.assertIn("exit IP 203.0.113.9", line)
+        self.assertNotIn("same as before", line)
+        self.assertNotIn("fake", line)
+        self.assertEqual(state["current"], "203.0.113.9")
+
+    def test_custom_rotation_marks_an_unchanged_exit_ip(self):
+        _state, log, _exit = self.rotate("203.0.113.9", "203.0.113.9")
+        self.assertIn("exit IP 203.0.113.9 (same as before)", log.call_args.args[1])
+
+    def test_custom_rotation_reports_an_unanswered_exit_check(self):
+        state, log, _exit = self.rotate("203.0.113.9", "")
+        self.assertIn("exit IP did not answer", log.call_args.args[1])
+        self.assertEqual(state["current"], "203.0.113.9")
+
+
 if __name__ == "__main__":
     unittest.main()

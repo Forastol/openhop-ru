@@ -105,6 +105,7 @@ def set_egress_config(
         idx_file.write_text("0", encoding="utf-8")
     except Exception:
         pass
+    _clear_proxy_pin()
     return cfg
 
 
@@ -156,6 +157,32 @@ def switch_back_from_auto_tor(now: float | None = None, early: bool = False) -> 
 
 
 PROXY_INDEX_FILE = LANE_DIR / "custom_proxy_index.txt"
+PROXY_PIN_FILE = LANE_DIR / "custom_proxy_pin"
+
+
+def _pin_file() -> Path:
+    """Use an explicitly patched PROXY_PIN_FILE, otherwise follow the live LANE_DIR."""
+    if PROXY_PIN_FILE != _IMPORT_LANE_DIR / "custom_proxy_pin":
+        return Path(PROXY_PIN_FILE)
+    return Path(LANE_DIR) / "custom_proxy_pin"
+
+
+def _pinned_index(total: int) -> int | None:
+    """Index chosen by an explicit rotation (None when missing, broken or out of range)."""
+    if total <= 0:
+        return None
+    try:
+        idx = int(_pin_file().read_text(encoding="utf-8").strip())
+    except Exception:
+        return None
+    return idx if 0 <= idx < total else None
+
+
+def _clear_proxy_pin() -> None:
+    try:
+        _pin_file().unlink()
+    except Exception:
+        pass
 
 
 MAX_PROXIES = 5000
@@ -267,6 +294,12 @@ def rotate_custom_proxy() -> tuple[bool, str]:
     idx_file = _proxy_index_file()
     idx_file.parent.mkdir(parents=True, exist_ok=True)
     idx_file.write_text(str(new_idx), encoding="utf-8")
+    try:
+        pin = _pin_file()
+        pin.parent.mkdir(parents=True, exist_ok=True)
+        pin.write_text(str(new_idx), encoding="utf-8")
+    except Exception:
+        pass
     label = proxy_label(entries[new_idx])
     return True, L(f"Switched to proxy #{new_idx + 1}/{len(entries)}: {label}",
                    f"Cambiado al proxy n.º {new_idx + 1}/{len(entries)}: {label}", f"Выбран прокси №{new_idx + 1}/{len(entries)}: {label}")
@@ -421,6 +454,7 @@ def check_custom_proxy_pool(raw: str, list_type: str = "socks5", timeout: float 
                     idx_file = _proxy_index_file()
                     idx_file.parent.mkdir(parents=True, exist_ok=True)
                     idx_file.write_text(str(best_idx), encoding="utf-8")
+                    _clear_proxy_pin()
                 except Exception:
                     pass
     egress_router.note("custom-pool-check", bool(results and any(r["ok"] for r in results)),
@@ -433,24 +467,39 @@ def _strict_proxy() -> bool:
 
 
 def _custom_candidates(entries: list[dict]) -> list[int]:
-    """Indices in health order; ties keep the current node first, then list order."""
-    if not entries:
+    """Indices in health order; ties keep the current node first, then list order.
+
+    After an explicit rotation the selected node is pinned first, so the health score of an older
+    (previously working) node cannot silently undo the switch and keep the used-up exit.
+    """
+    total = len(entries)
+    if not total:
         return []
-    current = _current_index(len(entries)) % len(entries)
+    current = _current_index(total) % total
+    pinned = _pinned_index(total)
+    if pinned != current:
+        pinned = None
     labels = [proxy_label(e) for e in entries]
-    if not egress_router.health_enabled() or len(entries) == 1:
-        return list(range(len(entries)))
-    ranked = egress_router.rank([egress_router.custom_route(lb) for lb in labels])
-    order: list[int] = []
-    for route in ranked:
-        try:
-            order.append(labels.index(route.split("custom:", 1)[1]))
-        except (ValueError, IndexError):
-            continue
-    # Ensure every index is present even if labels collided.
-    for i in range(len(entries)):
-        if i not in order:
-            order.append(i)
+    if not egress_router.health_enabled() or total == 1:
+        order = list(range(total))
+    else:
+        ranked = egress_router.rank([egress_router.custom_route(lb) for lb in labels])
+        order = []
+        for route in ranked:
+            try:
+                order.append(labels.index(route.split("custom:", 1)[1]))
+            except (ValueError, IndexError):
+                continue
+        # Ensure every index is present even if labels collided.
+        for i in range(total):
+            if i not in order:
+                order.append(i)
+    if pinned is not None:
+        order.remove(pinned)
+        order.insert(0, pinned)
+        return order
+    if not egress_router.health_enabled() or total == 1:
+        return order
     # Prefer the current node among equally scored ones (already stable via rank, but be explicit).
     if current in order:
         cur_score = egress_router.score(egress_router.custom_route(labels[current]))
@@ -541,6 +590,7 @@ def open_multi_egress_upstream(host: str, port: int, warp_fallback_fn) -> socket
                         idx_file = _proxy_index_file()
                         idx_file.parent.mkdir(parents=True, exist_ok=True)
                         idx_file.write_text(str(nxt), encoding="utf-8")
+                        _clear_proxy_pin()
                     except Exception:
                         pass
         if warp_fallback_fn and not _strict_proxy():

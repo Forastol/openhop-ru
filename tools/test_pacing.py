@@ -64,6 +64,7 @@ class PaceTests(unittest.TestCase):
         self.worked(20, NOW - 30)
         state = {"pending": {"chat": NOW}}
         with (
+            patch.object(guard, "_turned_off", return_value=False),
             patch.object(guard, "_egress_mode", return_value="warp"),
             patch.object(guard, "_save_state"),
             patch.object(guard, "_maintenance_block", return_value=False),

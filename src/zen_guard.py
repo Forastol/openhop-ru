@@ -1357,19 +1357,34 @@ def _rotate_connection(state: dict, warp_bin: str | None, mode: str, fresh: bool
                     route = egress_router.custom_route(proxy_label(get_current_custom_entry()[0]))
                 except Exception:
                     route = "custom"
-            if egress_router:
-                egress_router.note(route or "custom", ok, (time.monotonic() - custom_started) * 1000.0)
             if not ok:
+                if egress_router:
+                    egress_router.note(route or "custom", False, (time.monotonic() - custom_started) * 1000.0)
                 state["custom_reconnect"]["status"] = "failed"
                 append_log(GUARD_LOG_FILE, f"Custom proxy reconnect skipped: {msg}")
                 _save_state(state)
                 return
+            # Check the real exit address through the selected node (custom_proxy_exit_ip never falls
+            # back to another route and also records the node's real health in egress_router).
+            old_ip = str(state.get("current") or "")
+            new_ip = ""
+            try:
+                from proxy_chain import custom_proxy_exit_ip
+                new_ip = custom_proxy_exit_ip(4.0) or ""
+            except Exception:
+                new_ip = ""
+            if new_ip:
+                state["current"] = new_ip
+            if new_ip:
+                ip_note = f" — exit IP {new_ip}" + (" (same as before)" if old_ip and new_ip == old_ip else "")
+            else:
+                ip_note = " — exit IP did not answer"
             state["hops"] = int(state.get("hops", 0) or 0) + 1
             _usage("hop", mode="custom")
             _save_state(state)
-            append_log(GUARD_LOG_FILE, f"Custom proxy reconnect #{state['hops']}: {msg}")
+            append_log(GUARD_LOG_FILE, f"Custom proxy reconnect #{state['hops']}: {msg}{ip_note}")
             state["last_ok_hop"] = time.time()
-            _note_progress(state, "connected", ip="", attempt=attempt_now, max=max_now)
+            _note_progress(state, "connected", ip=new_ip, attempt=attempt_now, max=max_now)
             _dispatch_auto_resume(state)
             return
         except Exception as exc:

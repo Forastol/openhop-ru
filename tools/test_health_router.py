@@ -184,6 +184,49 @@ class HealthRouterTests(unittest.TestCase):
             chain.open_multi_egress_upstream("opencode.ai", 443, fallback)
         self.assertEqual(tunnel.call_args.args[2]["host"], "203.0.113.3")
 
+    def test_explicit_rotation_is_honoured_when_an_older_node_scores_higher(self):
+        self.configure_custom(index=0)
+        entries = chain.parse_proxy_entries(self.PROXIES)
+        for _ in range(5):
+            egress_router.note("custom:203.0.113.1:1001", True, 20.0)
+        self.assertGreater(egress_router.score("custom:203.0.113.1:1001"),
+                           egress_router.score("custom:203.0.113.2:1002"))
+        ok, msg = chain.rotate_custom_proxy()
+        self.assertTrue(ok)
+        self.assertIn("2/3", msg)
+        self.assertEqual(chain._custom_candidates(entries), [1, 0, 2])
+        fallback = Mock()
+        with patch.object(chain, "_open_custom_entry", return_value=Mock()) as tunnel:
+            chain.open_multi_egress_upstream("opencode.ai", 443, fallback)
+        self.assertEqual(tunnel.call_args.args[2]["host"], "203.0.113.2")
+        self.assertEqual((self.lane / "custom_proxy_index.txt").read_text(encoding="utf-8"), "1")
+        fallback.assert_not_called()
+
+    def test_rotation_pin_is_dropped_after_the_pinned_node_fails(self):
+        self.configure_custom(index=0)
+        egress_router.note("custom:203.0.113.1:1001", True, 20.0)
+        chain.rotate_custom_proxy()
+        sock = Mock()
+        with patch.object(chain, "_open_custom_entry", side_effect=self.fake_proxy({"203.0.113.2"}, lambda: sock)):
+            result = chain.open_multi_egress_upstream("opencode.ai", 443, Mock())
+        self.assertIs(result, sock)
+        self.assertEqual((self.lane / "custom_proxy_index.txt").read_text(encoding="utf-8"), "0")
+        self.assertFalse(chain._pin_file().exists())
+
+    def test_explicit_rotation_is_honoured_without_health_scoring(self):
+        self.configure_custom(index=0)
+        (self.dest / "app_settings.json").write_text(json.dumps({"egress_health": False}), encoding="utf-8")
+        entries = chain.parse_proxy_entries(self.PROXIES)
+        chain.rotate_custom_proxy()
+        self.assertEqual(chain._custom_candidates(entries), [1, 0, 2])
+
+    def test_saving_config_clears_the_rotation_pin(self):
+        self.configure_custom(index=0)
+        chain.rotate_custom_proxy()
+        self.assertTrue(chain._pin_file().is_file())
+        chain.set_egress_config("custom", self.PROXIES, "socks5")
+        self.assertFalse(chain._pin_file().exists())
+
 
 class DynamicLaneDirTests(unittest.TestCase):
     """Patching only proxy_chain.LANE_DIR must be enough for config and index files."""
